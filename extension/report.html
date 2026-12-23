@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SaaS Usage Audit report</title>
+<link rel="stylesheet" href="ui.css">
+</head>
+<body>
+<main>
+<div class="row noprint" id="save" hidden>
+  <button type="button" data-do="html" class="main">Save the report</button>
+  <button type="button" data-do="pdf">Save as PDF</button>
+  <button type="button" data-do="csv">Save the table (CSV)</button>
+  <button type="button" data-do="audit">Save the audit file</button>
+</div>
+<p class="problem" id="problem" role="alert" hidden></p>
+<div id="report"></div>
+<section class="noprint" id="plan" hidden>
+  <h2>Ask Claude to draft the replacement plan</h2>
+  <p>Optional. This is everything that would be sent to Claude. Check it first.</p>
+  <pre id="input" tabindex="0"></pre>
+  <div class="row"><button type="button" data-do="copy">Copy it for Claude</button></div>
+  <p class="sub">Paste it into Claude yourself, or use an Anthropic API key here. The key is used once and is not saved. Anthropic keeps requests to this model for 30 days.</p>
+  <label>Anthropic API key<input type="password" id="key" autocomplete="off" spellcheck="false"></label>
+  <div class="row"><button type="button" data-do="draft">Send it and draft the plan</button></div>
+  <p id="said" role="status"></p>
+</section>
+</main>
+<script type="module" src="report.js"></script>
+</body>
+</html>

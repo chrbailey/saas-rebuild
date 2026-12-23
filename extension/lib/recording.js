@@ -1,6 +1,6 @@
 // Counting real use, with consent: the admin's setup file, what one person's
 // browser keeps, the file they send back, and the merge.
-import { inScope, routeKey, scopeFor } from "./routes.js";
+import { inScope, isSignIn, routeKey, scopeFor } from "./routes.js";
 import { safeLabel, safePath } from "./words.js";
 
 export const ROLES = ["Sales", "Marketing", "Finance", "Operations", "Service", "People", "Management", "Admin", "Other"];
@@ -11,7 +11,8 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const CODE = /^[a-z0-9]{8}$/;
 
 const addDays = (day, n) => new Date(Date.parse(day) + n * DAY).toISOString().slice(0, 10);
-const localDay = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+// Days are the person's own days: an evening in California is not yet tomorrow.
+export const localDay = (when = new Date()) => { const date = new Date(when); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`; };
 const whole = (value) => (Number.isFinite(value) && value > 0 ? Math.min(Math.floor(value), 1e6) : 0);
 
 function parse(text, problem) {
@@ -28,7 +29,7 @@ export function makeSetup({ scan, days = 30, now = new Date().toISOString() }) {
   return {
     type: "saas-rebuild/usage-setup", version: 1,
     app: { label: scan.scope.label, host: scan.scope.host, local: scan.scope.protocol === "http:" },
-    from: now.slice(0, 10), until: addDays(now.slice(0, 10), Math.min(Math.max(1, days), MAX_DAYS)),
+    from: localDay(now), until: addDays(localDay(now), Math.min(Math.max(1, days), MAX_DAYS)),
     accounts: scan.accounts, screens: [...new Set(screens)].slice(0, 500),
   };
 }
@@ -37,8 +38,8 @@ export function readSetup(text, now = new Date().toISOString(), domainOf = () =>
   const problem = "This is not a setup file from the usage audit.";
   const file = parse(text, problem);
   if (file.type !== "saas-rebuild/usage-setup" || file.version !== 1 || !HOST.test(file.app?.host || "") || !DATE.test(file.until || "")) throw new Error(problem);
-  if (file.until < now.slice(0, 10)) throw new Error("This count has already ended. Ask for a new setup file.");
-  if (file.until > addDays(now.slice(0, 10), MAX_DAYS)) throw new Error("A count can run for at most 90 days.");
+  if (file.until < localDay(now)) throw new Error("This count has already ended. Ask for a new setup file.");
+  if (file.until > addDays(localDay(now), MAX_DAYS)) throw new Error("A count can run for at most 90 days.");
   // The address decides which site is asked for, never the file's own wording.
   const host = file.app.host;
   const scope = scopeFor(`${file.app.local === true ? "http" : "https"}://${host}/`, domainOf(host));
@@ -53,7 +54,7 @@ export function readSetup(text, now = new Date().toISOString(), domainOf = () =>
 
 export function startLog(setup, { role, code, now = new Date().toISOString() }) {
   const { screens: listed, ...rest } = setup;
-  return { ...rest, listed, role: ROLES.includes(role) ? role : "Other", code, from: now.slice(0, 10), paused: false, screens: {} };
+  return { ...rest, listed, role: ROLES.includes(role) ? role : "Other", code, from: localDay(now), paused: false, screens: {} };
 }
 
 /** Add one opened screen or pressed button. Returns "ended" once the count is over. */
@@ -62,6 +63,7 @@ export function addEvent(log, { kind, url, label = "", at = new Date() }) {
   if (day > log.until) return "ended";
   if (log.paused || !inScope(url, log.scope)) return "ignored";
   const exact = routeKey(url, new Set(log.accounts));
+  if (isSignIn(exact)) return "ignored";
   // Screens on the admin's list keep their address; any other keeps listed words only.
   const key = log.listed.includes(exact) ? exact : safePath(exact);
   const screen = (log.screens[key] ||= { opens: 0, days: [], actions: {} });
@@ -75,7 +77,7 @@ export function addEvent(log, { kind, url, label = "", at = new Date() }) {
 }
 
 export function makeUsageFile(log, now = new Date().toISOString()) {
-  const today = now.slice(0, 10);
+  const today = localDay(now);
   return { type: "saas-rebuild/usage-file", version: 1, app: log.scope.host, code: log.code, role: log.role, from: log.from, to: today < log.until ? today : log.until, screens: log.screens };
 }
 

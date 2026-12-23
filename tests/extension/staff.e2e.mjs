@@ -1,0 +1,89 @@
+// One person agrees, works, and sends counts back; the admin adds the files.
+import assert from "node:assert/strict";
+import test, { after, before } from "node:test";
+import { assertNothingPlanted, choose, save, shot, start, stored } from "./browser.mjs";
+import { scopeFor } from "../../extension/lib/routes.js";
+import { page, scanOf } from "./helpers.mjs";
+
+let run, app;
+before(async () => { run = await start(); app = run.app; });
+after(() => run?.stop());
+
+const savedScan = () => {
+  const scan = scanOf([page("Invoices", "/invoices"), page("Reports", "/reports"), page("Quotes", "/quotes")]);
+  return { ...scan, scope: scopeFor(app.url, null) };
+};
+
+test("staff agree, use the app, and send a file that holds counts only", async () => {
+  const panel = await run.openPanel();
+  await panel.evaluate(({ key, scan }) => chrome.storage.local.set({ [key]: scan }), { key: `scan:${app.host}`, scan: savedScan() });
+  await panel.reload();
+  await panel.waitForSelector('[data-do="setup"]');
+  const setup = await save(panel, '[data-do="setup"]');
+  // The other person's browser has no scan.
+  const saved = await panel.evaluate(async () => { const all = await chrome.storage.local.get(); await chrome.storage.local.clear(); return all; });
+  await panel.reload();
+  await choose(panel, '[data-do="open-setup"]', [setup.text]);
+  await panel.waitForSelector('[data-do="agree"]');
+  await shot(panel, "5-agree");
+  assert.equal(await stored(panel, "log"), undefined, "nothing is counted before the person agrees");
+  await panel.selectOption("#role", "Finance");
+  await panel.click('[data-do="agree"]');
+  await panel.waitForSelector('[data-do="save-count"]');
+
+  const work = await run.context.newPage();
+  await work.goto(app.url + "/reports");
+  await work.waitForSelector("saas-usage-count", { state: "attached" });
+  await work.click("text=Export CSV");
+  await work.click("text=Export CSV");
+  await work.goto(app.url + "/invoices");
+  await work.waitForSelector("saas-usage-count", { state: "attached" });
+  await shot(work, "6-badge");
+  await work.fill("#search", "zanzibar typed secret");
+  await work.click("text=Email Ottoline Vex");
+  await work.click("tbody tr:first-child a:text('INV-')");
+  await work.waitForSelector("#notes");
+  await work.waitForSelector("saas-usage-count", { state: "attached" });
+  await work.fill("#notes", "perpetua typed secret");
+  await work.click("text=Save");
+  await panel.waitForFunction(async () => (await chrome.storage.local.get("log")).log.screens["/invoices/:id"]?.actions.Save === 1);
+
+  await panel.click('[data-do="toggle"]');
+  await panel.waitForSelector("text=Counting is paused");
+  await work.goto(app.url + "/quotes");
+  await work.waitForSelector("saas-usage-count", { state: "attached" });
+  await work.click("nav >> text=Payments");
+  await work.waitForLoadState();
+  const file = await save(panel, '[data-do="save-count"]');
+  const usage = JSON.parse(file.text);
+  assert.deepEqual(Object.keys(usage.screens).sort(), ["/invoices", "/invoices/:id", "/reports"]);
+  assert.deepEqual(usage.screens["/reports"].actions, { "Export CSV": 2 });
+  assert.equal(usage.screens["/invoices"].actions["Email …"], 1);
+  assertNothingPlanted(file.text, "The staff file");
+  assert.doesNotMatch(file.text, /typed|secret/);
+
+  await panel.click('[data-do="stop-count"]');
+  await panel.waitForSelector("text=Counting has ended");
+  await work.reload();
+  await work.waitForTimeout(400);
+  assert.equal(await work.locator("saas-usage-count").count(), 0);
+
+  // Back in the admin's browser, two people's files are added.
+  await panel.evaluate(async (all) => { await chrome.storage.local.clear(); await chrome.storage.local.set(all); }, saved);
+  await panel.reload();
+  const second = JSON.stringify({ ...usage, code: "bbbbbbbb" });
+  await choose(panel, '[data-do="files"]', [file.text, second]);
+  await panel.waitForSelector("text=2 people added");
+  const report = await run.openReport();
+  await shot(report, "7-report-with-staff");
+  const audit = JSON.parse((await save(report, '[data-do="audit"]')).text);
+  const reports = audit.feature_inventory.find((f) => f.name === "Reports");
+  assert.notEqual(reports.usage, "unknown");
+  assert.match(reports.observed_signals.notes, /2 of 2 people/);
+  await save(report, '[data-do="html"]');
+  await report.close();
+  await panel.close();
+  await work.close();
+});
+
+test("no page of the extension reported an error", () => assert.deepEqual(run.errors, []));

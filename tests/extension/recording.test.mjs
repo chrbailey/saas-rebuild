@@ -28,6 +28,7 @@ test("only listed words, counts, and days are kept", () => {
   addEvent(log, { kind: "press", url: "https://app.example.com/orders", label: "Email Jane Smith", at: at("03") });
   addEvent(log, { kind: "press", url: "https://app.example.com/orders", label: "Zanzibar Holdings", at: at("03") });
   addEvent(log, { kind: "open", url: "https://other.test/orders", at: at("03") });
+  addEvent(log, { kind: "open", url: "https://app.example.com/account/login?next=/orders", at: at("03") });
   assert.deepEqual(Object.keys(log.screens).sort(), ["/abstracts", "/customers/:id", "/orders", "/orders/:id"]);
   assert.deepEqual(log.screens["/orders"].actions, { "Email …": 1, "Other button": 1 });
   assert.doesNotMatch(JSON.stringify(log), /zanzibar|jane|smith|991/i);
@@ -60,4 +61,18 @@ test("a newer file from the same person replaces the older one", () => {
   assert.equal(merged.windowDays, 21);
   assert.deepEqual(merged.screens["/orders"], { opens: 6, people: 2, days: 2, actions: { Save: 6 } });
   assert.equal(mergeUsage([]), null);
+});
+
+test("an evening in California is counted on that evening's date", () => {
+  const before = process.env.TZ;
+  process.env.TZ = "America/Los_Angeles";
+  try {
+    const evening = "2026-12-02T04:30:00Z"; // still December 1 there
+    const log = startLog(readSetup(JSON.stringify(makeSetup({ scan, days: 21, now: evening })), evening), { role: "Finance", code: "abcd2345", now: evening });
+    addEvent(log, { kind: "open", url: "https://app.example.com/orders", at: new Date(evening) });
+    const file = readUsageFile(JSON.stringify(makeUsageFile(log, evening)), scan);
+    assert.deepEqual([file.from, file.to, file.screens["/orders"].days], ["2026-12-01", "2026-12-01", ["2026-12-01"]]);
+  } finally {
+    if (before === undefined) delete process.env.TZ; else process.env.TZ = before;
+  }
 });

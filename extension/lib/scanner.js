@@ -134,6 +134,10 @@ export async function runScan(scan, driver, { onProgress = async () => {}, shoul
   const max = { ...LIMITS, ...limits };
   let refusals = 0;
   let errors = 0;
+  // Pages that sent the scan to another site. One is an outside link; two in a
+  // row are most likely a sign-in page, so both are kept to try again.
+  const away = [];
+  const leave = (item) => skip(scan, "leaves-the-app", { text: item.label }, item.key || "/");
   const stop = (status) => { scan.status = status; };
   scan.status = "running";
   while (scan.status === "running") {
@@ -150,6 +154,11 @@ export async function runScan(scan, driver, { onProgress = async () => {}, shoul
       const key = item.key || "/";
       scan.pages[key] = { ...pageFrom(item, { title: "", actions: [], tables: [], seats: [], fields: 0, switches: 0, rowLinks: 0, empty: false, filtered: null }, key), status: "error" };
       if (errors >= max.errors) stop("not-loading");
+    } else if (facts.left) {
+      scan.opened += 1;
+      if (item.left) leave(item);
+      else away.push({ ...item, left: true });
+      if (away.length > 1) stop("left-the-app");
     } else if (facts.login) {
       scan.queue.unshift(item);
       stop("signed-out");
@@ -158,12 +167,15 @@ export async function runScan(scan, driver, { onProgress = async () => {}, shoul
       stop("refused");
     } else {
       errors = 0;
+      away.splice(0).forEach(leave);
       refusals = [401, 403].includes(facts.status) ? refusals + 1 : 0;
       record(scan, item, facts);
       if (refusals >= max.refusals) stop("refused");
     }
     if (scan.status === "running" && max.pauseMs) await new Promise((resolve) => setTimeout(resolve, max.pauseMs));
   }
+  if (scan.status === "done") away.forEach(leave);
+  else scan.queue.unshift(...away);
   scan.finishedAt = new Date().toISOString();
   await onProgress(scan, null);
   return scan;

@@ -1,0 +1,48 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { buildAudit } from "../../extension/lib/evidence.js";
+import { draftPlan, planInput, planRequest } from "../../extension/lib/plan.js";
+import { renderReport, standalone } from "../../extension/lib/report-view.js";
+import { NOW, dates, list, page, scanOf } from "./helpers.mjs";
+
+const scan = scanOf([page("Invoices", "/invoices", { group: "Sales", tables: [list(1204, 25, dates("2026-12-22", "2026-11-30", 18))] }), page("<img src=x onerror=alert(1)> orders", "/orders"), page("Quotes", "/quotes", { tables: [list(0, 0)], empty: true })]);
+const audit = buildAudit({ scan, usage: null, answers: { "/invoices": "stops" }, now: NOW });
+const plan = { summary: "s", phases: [{ title: "t", build: "b", replaces: ["Invoices"], finished_when: "f" }], risks: [], questions: [] };
+const reply = (body, status = 200) => async () => new Response(JSON.stringify(body), { status });
+const message = (text, stop_reason = "end_turn") => ({ stop_reason, content: [{ type: "thinking", thinking: "" }, { type: "text", text }] });
+
+test("only names, results, and counts are sent", () => {
+  const input = planInput({ audit, scan, usage: null });
+  assert.match(input, /Invoices/);
+  assert.doesNotMatch(input, /app\.example\.com|\/invoices|1,?204|2026-/);
+  const request = planRequest(input);
+  assert.equal(request.messages.length, 1);
+  assert.equal(request.messages[0].content, input);
+});
+
+test("a good answer becomes a plan, and the key goes only to Anthropic", async () => {
+  const calls = [];
+  const got = await draftPlan({ key: "k", input: "{}", fetcher: async (url, init) => { calls.push([url, init]); return new Response(JSON.stringify(message(JSON.stringify(plan)))); } });
+  assert.deepEqual(got, plan);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], "https://api.anthropic.com/v1/messages");
+  assert.doesNotMatch(calls[0][1].body, /"k"/);
+});
+
+test("a refused, cut-short, or malformed answer is never shown as a plan", async () => {
+  const cases = [
+    [reply(message("", "refusal")), /declined/], [reply(message(JSON.stringify(plan), "max_tokens")), /cut short/], [reply(message(JSON.stringify(plan), "schema_enforcement_failed")), /not a complete plan/],
+    [reply(message("{")), /not a complete plan/], [reply(message(JSON.stringify({ ...plan, phases: [{ title: "t" }] }))), /not a complete plan/], [reply({}, 401), /not accepted/],
+    [reply({ error: { message: "no" } }, 400), /\(400\): no/], [async () => { throw new TypeError("x"); }, /Could not reach/],
+  ];
+  for (const [fetcher, problem] of cases) await assert.rejects(draftPlan({ key: "k", input: "{}", fetcher }), problem);
+});
+
+test("page text cannot become markup in the report or the saved copy", () => {
+  const html = renderReport({ audit, scan, interactive: true, plan: { at: NOW, plan: { ...plan, summary: "<script>1</script>" } } });
+  assert.doesNotMatch(html, /<img|<script/);
+  assert.match(html, /&lt;img/);
+  assert.match(html, /data-answer="\/invoices"/);
+  const saved = standalone(renderReport({ audit, scan }), "", "x");
+  assert.doesNotMatch(saved, /<select|<script/);
+});

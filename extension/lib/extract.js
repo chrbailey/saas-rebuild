@@ -167,11 +167,12 @@ export async function extractPage(options = {}) {
   const number = (s) => Number(s.replace(/[,.\s]/g, ""));
   const NOT_TOTAL = /per page|selected|filter|ago|minute|hour|day|week|month|year|step|version|%|seats?|licen[sc]es?|unread|notification/i;
   function readTotal(table, rows) {
-    for (let box = table, n = 0; box && n < 5; box = up(box), n += 1) {
+    // A shadow root is a step of its own: the total often sits beside the table inside it.
+    for (let box = table, n = 0; box && n < 6; box = box.parentNode || box.host, n += 1) {
       if (n && box.querySelectorAll("table,[role=grid],[role=table],[role=treegrid]").length > 1) break;
       const texts = [];
       const walker = document.createTreeWalker(box, NodeFilter.SHOW_ELEMENT);
-      for (let el = walker.currentNode; el; el = walker.nextNode()) {
+      for (let el = box.localName ? walker.currentNode : walker.nextNode(); el; el = walker.nextNode()) {
         if (el.children.length > 4 || closest(el, ROW, 8) || el.matches("script,style,option")) continue;
         const t = clean(el.textContent, 80);
         if (t && t.length < 70 && /\d/.test(t)) texts.push(t);

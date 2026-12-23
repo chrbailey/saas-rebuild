@@ -15,7 +15,7 @@ export function makeBundle({ scan, usage, audit, now = new Date().toISOString() 
     type: "saas-rebuild/usage-audit", version: 1, schema_version: SCHEMA_VERSION, created_at: now.replace(/\.\d+Z$/, "Z"),
     app: { name: scan.scope.label, host: scan.scope.host },
     scan: {
-      started_at: scan.startedAt.replace(/\.\d+Z$/, "Z"), finished_at: (scan.finishedAt || scan.startedAt).replace(/\.\d+Z$/, "Z"), status: scan.status, pages_opened: scan.opened, used_since: scan.since,
+      started_at: scan.startedAt.replace(/\.\d+Z$/, "Z"), finished_at: (scan.finishedAt || scan.startedAt).replace(/\.\d+Z$/, "Z"), status: scan.status, pages_opened: scan.opened, used_since_at_least: scan.since,
       not_opened: Object.fromEntries(Object.entries(scan.skipped).map(([reason, items]) => [reason, items.length])), menus_without_address: scan.unopened,
     },
     counted_people: usage ? { people: usage.people, from: usage.from, to: usage.to } : null,

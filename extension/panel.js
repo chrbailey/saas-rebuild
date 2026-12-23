@@ -1,0 +1,256 @@
+// The side panel: scan this app, add staff counts, or count for someone else.
+import { addPage, createScan, runScan } from "./lib/scanner.js";
+import { inScope, scopeFor } from "./lib/routes.js";
+import { ROLES, localDay, makeSetup, makeUsageFile, mergeUsage, readSetup, readUsageFile } from "./lib/recording.js";
+import { fileName } from "./lib/bundle.js";
+import { STATUS, esc } from "./lib/report-view.js";
+import { clearRules, openScanTab, readTab } from "./scan-tab.js";
+import { startCounting, stateOf } from "./counting.js";
+import { LOG, answersKey, download, filesKey, pickFiles, planKey, read, registrable, remove, scanKey, write } from "./store.js";
+
+const PAGES = 150;
+const YEAR = 366;
+const view = document.getElementById("view");
+let scope = null;      // the app in the tab that was clicked
+let scan = null;       // its saved scan
+let live = null;       // the scan running in this panel: { stop, name }
+let signInTab = null;  // a scan tab left open for the person to sign in
+let setup = null;      // a setup file waiting for this person's yes
+let sure = "";         // a delete button that was pressed once
+let note = "";
+let problem = "";
+
+const plural = (n, one, more = one + "s") => `${n.toLocaleString("en-US")} ${n === 1 ? one : more}`;
+const day = (d) => new Date(d + "T00:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+const button = (action, text, kind = "") => `<button type="button" data-do="${action}" class="${kind}">${text}</button>`;
+
+const risky = (action, text, yes) => button(action, sure === action ? yes : text, "link");
+const count = (type) => chrome.runtime.sendMessage({ type });
+
+async function currentTab() {
+  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  return tab;
+}
+
+async function findApp() {
+  if (live) return;
+  const tab = await currentTab();
+  const { target } = await chrome.storage.session.get("target");
+  const url = /^https?:/.test(tab?.url || "") ? tab.url : target?.url || "";
+  let host = "";
+  try { host = new URL(url).host; } catch { /* no app yet */ }
+  scope = host ? scopeFor(url, await registrable(host)) : null;
+  scan = scope ? await read(scanKey(scope.host)) : null;
+}
+
+// ---- screens
+
+function startScreen() {
+  if (!scope) {
+    return `<h1>SaaS Usage Audit</h1><section><p>Open the business app you want to check and sign in as an admin. Then click this extension's icon on that tab.</p></section>`;
+  }
+  return `<h1>Check ${esc(scope.host)}</h1>
+  <section><h2>See what is used</h2>
+    <p>The scan opens each page in the app's menus, in a new tab, and writes down feature names, counts and dates.</p>
+    <p class="sub">It only follows links. It presses no buttons and blocks edit and delete requests in that tab. Everything it writes down stays in this browser.</p>
+    <label class="check"><input type="checkbox" id="allowed"><span>I am allowed to review this account</span></label>
+    <label class="check"><input type="checkbox" id="longlived"><span>My company has used this app for more than a year</span></label>
+    <div class="row">${button("scan", "Scan this app", "main")}</div></section>`;
+}
+
+function runningScreen() {
+  const waiting = scan.queue.length;
+  return `<h1>Scanning ${esc(scope.host)}</h1>
+  <section><div class="live">${plural(scan.opened, "page")}</div><p class="sub">opened, ${waiting} waiting</p>
+    <progress value="${scan.opened}" max="${Math.max(1, scan.opened + waiting)}" aria-label="Pages opened"></progress>
+    <p>${live.name ? `Now reading: ${esc(live.name)}` : "Starting"}</p>
+    <p class="sub">Keep this panel and the scan tab open. Closing either one pauses the scan.</p>
+    <div class="row">${button("pause", live.stop ? "Pausing" : "Pause")}</div></section>`;
+}
+
+async function resultScreen() {
+  const [message, more] = STATUS[scan.status] || STATUS.running;
+  const files = await read(filesKey(scope.host), []);
+  const usage = mergeUsage(files);
+  const found = Object.keys(scan.pages).length;
+  return `<h1>${esc(scope.host)}</h1>
+  <section><div class="live">${plural(found, "screen")}</div><p>${esc(message)}</p>
+    <div class="row">${button("report", "Open the report", "main")}${more ? button("continue", "Continue the scan") : ""}</div></section>
+  <section><h2>Add a page the scan missed</h2><p>Open the page yourself in the app, then add it.</p>
+    <div class="row">${button("add", "Add the page I'm on")}</div></section>
+  <section><h2>Count real use</h2>
+    <p>Lists show what was done, but not every feature leaves a list. A few people can count the screens and buttons they use for some weeks.</p>
+    <ol><li>Tell the people you choose, and send them this extension and a setup file.</li><li>Each person agrees, then works as usual.</li><li>They send their file back, and you add it here.</li></ol>
+    <label>How long to count<select id="days"><option value="14">2 weeks</option><option value="30" selected>30 days</option><option value="60">60 days</option><option value="90">90 days</option></select></label>
+    <div class="row">${button("setup", "Save the setup file")}${button("files", "Add staff files")}</div>
+    ${usage ? `<p>${plural(usage.people, "person", "people")} added, ${day(usage.from)} to ${day(usage.to)}.</p>${button("forget-files", "Remove staff files", "link")}` : ""}</section>
+  <p>${risky("forget", "Delete this scan and start over", "Yes, delete the scan, answers and staff files")}</p>`;
+}
+
+function agreeScreen() {
+  return `<h1>Count my use of ${esc(setup.scope.host)}</h1>
+  <section><p>Your admin wants to know which parts of this app your company really uses. You decide whether to help.</p>
+    <h3>Counted, until ${day(setup.until)}</h3><ul><li>Which screens of ${esc(setup.scope.label)} you open, and on which days</li><li>Which buttons you press, by common names such as “Save”</li></ul>
+    <h3>Not counted</h3><ul><li>Anything you type</li><li>Customer names, page text, or pictures of your screen</li><li>Any other website</li></ul>
+    <p>A badge shows on every page while counting is on, with a pause button. The counts stay in this browser until you save the file and send it yourself. Your name is not in the file.</p>
+    <label>Your team<select id="role">${ROLES.map((r) => `<option${r === "Other" ? " selected" : ""}>${r}</option>`).join("")}</select></label>
+    <div class="row">${button("agree", "I agree, start counting", "main")}${button("decline", "No thanks")}</div></section>`;
+}
+
+function countingScreen(log) {
+  const state = stateOf(log);
+  const screens = Object.entries(log.screens);
+  const title = { on: "Counting is on", paused: "Counting is paused", off: "Counting has ended" }[state];
+  return `<section><h2>${title}</h2><p>${esc(log.scope.host)}, ${state === "off" ? "ended" : "until"} ${day(log.until)}. ${plural(screens.length, "screen")} counted.</p>
+    <div class="row">${button("save-count", "Save my file", "main")}${state === "off" ? "" : button("toggle", state === "paused" ? "Resume" : "Pause") + button("stop-count", "Stop counting")}</div>
+    <p class="sub">Send the saved file to your admin.</p>
+    <details><summary>See everything in the file</summary><pre>${esc(JSON.stringify(makeUsageFile(log), null, 1))}</pre></details>
+    ${risky("forget-count", "Delete my counts", "Yes, stop counting and delete my counts")}</section>`;
+}
+
+async function draw() {
+  const log = await read(LOG);
+  let html = "";
+  if (live) html = runningScreen();
+  else if (setup) html = agreeScreen();
+  else {
+    html = scan ? await resultScreen() : startScreen();
+    if (log) html += countingScreen(log);
+    else if (!scan) html += `<section><h2>Did your admin send you a setup file?</h2><p>Open it here to see what would be counted.</p><div class="row">${button("open-setup", "Open setup file")}</div></section>`;
+  }
+  view.innerHTML = `${problem ? `<p class="problem" role="alert">${esc(problem)}</p>` : ""}${note ? `<p role="status">${esc(note)}</p>` : ""}${html}`;
+}
+
+// ---- actions
+
+async function scanNow() {
+  const limits = { pages: scan.opened + PAGES };
+  live = { stop: false, name: "" };
+  await draw();
+  await navigator.locks.request("scan", { ifAvailable: true }, async (lock) => {
+    if (!lock) throw new Error("A scan is already running in another window.");
+    let tab = null;
+    try {
+      tab = await openScanTab(scope, { tabId: signInTab });
+      signInTab = null;
+      await runScan(scan, tab, {
+        limits, shouldStop: () => live.stop,
+        onProgress: async (_, item) => {
+          live.name = item ? item.label : "";
+          await write(scanKey(scope.host), scan);
+          await draw();
+        },
+      });
+    } finally {
+      // The scan tab stays open only when the person has to sign in there.
+      if (tab && ["signed-out", "left-the-app"].includes(scan.status)) { signInTab = tab.id; await clearRules(); } else await (tab ? tab.close() : clearRules());
+    }
+  }).finally(() => { live = null; });
+}
+
+async function ask(origins) {
+  if (!(await chrome.permissions.request({ origins }))) throw new Error("Chrome needs your permission for this site. Nothing was read.");
+}
+
+const actions = {
+  async scan() {
+    if (!document.getElementById("allowed").checked) throw new Error("Tick the first box to confirm that you may review this account.");
+    const longLived = document.getElementById("longlived").checked;
+    const url = await startUrl();
+    await ask(scope.origins);
+    scan = createScan({ startUrl: url, scope, since: longLived ? localDay(Date.now() - YEAR * 86400000) : null });
+    await scanNow();
+  },
+  async continue() {
+    await ask(scope.origins);
+    await scanNow();
+  },
+  pause() { live.stop = true; },
+  async report() { await chrome.tabs.create({ url: `report.html?app=${encodeURIComponent(scope.host)}` }); },
+  async add() {
+    const tab = await currentTab();
+    if (!inScope(tab?.url || "", scope)) throw new Error(`Open the page in ${scope.host} first.`);
+    const facts = await readTab(tab.id, scope);
+    if (!facts) throw new Error("This page could not be read.");
+    const page = addPage(scan, facts);
+    await write(scanKey(scope.host), scan);
+    note = page?.status === "opened" ? `Added “${page.name}”.` : "That page is already in the scan.";
+  },
+  async setup() {
+    const file = makeSetup({ scan, days: Number(document.getElementById("days").value) });
+    await download(fileName("SETUP", scope.host, "json"), JSON.stringify(file, null, 1), "application/json");
+    note = "Saved. Send it to the people who agreed to help.";
+  },
+  async files() {
+    const texts = await pickFiles({ multiple: true });
+    if (!texts.length) return;
+    const added = texts.map((text) => readUsageFile(text, scan));
+    await write(filesKey(scope.host), [...(await read(filesKey(scope.host), [])), ...added]);
+    note = `${plural(added.length, "file")} added. The report now includes ${added.length === 1 ? "it" : "them"}.`;
+  },
+  async "forget-files"() { await remove(filesKey(scope.host)); },
+  async forget() {
+    await remove(scanKey(scope.host), answersKey(scope.host), filesKey(scope.host), planKey(scope.host));
+    await chrome.permissions.remove({ origins: scope.origins }).catch(() => {});
+    scan = null;
+  },
+  async "open-setup"() {
+    const [text] = await pickFiles();
+    if (!text) return;
+    const { app } = JSON.parse(text.startsWith("{") ? text : "{}");
+    const domain = await registrable(String(app?.host || ""));
+    setup = readSetup(text, new Date().toISOString(), () => domain);
+  },
+  async agree() {
+    const role = document.getElementById("role").value;
+    await ask(setup.scope.origins);
+    await startCounting(setup, role);
+    setup = null;
+    note = "Counting has started. Work as usual.";
+  },
+  decline() { setup = null; },
+  async toggle() { await count("toggle"); },
+  async "stop-count"() { await count("stop"); },
+  async "save-count"() {
+    const log = await read(LOG);
+    await download(fileName("USAGE", `${log.scope.host} ${log.code}`, "json"), JSON.stringify(makeUsageFile(log), null, 1), "application/json");
+  },
+  async "forget-count"() {
+    const log = await read(LOG);
+    await count("forget");
+    if (!scan) await chrome.permissions.remove({ origins: log.scope.origins }).catch(() => {});
+  },
+};
+
+/** Start from the page the admin has open, or the front page if that one is gone. */
+async function startUrl() {
+  const tab = await currentTab();
+  if (inScope(tab?.url || "", scope)) return tab.url;
+  const { target } = await chrome.storage.session.get("target");
+  return inScope(target?.url || "", scope) ? target.url : `${scope.protocol}//${scope.host}/`;
+}
+
+view.addEventListener("click", async (event) => {
+  const name = event.target.closest("[data-do]")?.dataset.do;
+  if (!name) return;
+  problem = "";
+  note = "";
+  const first = name.startsWith("forget") && name !== "forget-files" && sure !== name;
+  sure = first ? name : "";
+  try { if (!first) await actions[name](); } catch (error) { problem = error?.message || String(error); }
+  await draw();
+});
+
+async function refresh() {
+  if (live || setup) return;
+  await findApp();
+  await draw();
+}
+chrome.storage.session.onChanged.addListener(refresh);
+chrome.tabs.onActivated.addListener(refresh);
+chrome.storage.local.onChanged.addListener((changes) => { if (LOG in changes && !live && !setup) draw(); });
+
+// A panel that was closed mid-scan leaves its rules behind. Clear them, unless
+// another window is still scanning.
+navigator.locks.request("scan", { ifAvailable: true }, (lock) => (lock ? clearRules() : null));
+refresh();

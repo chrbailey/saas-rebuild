@@ -1,0 +1,100 @@
+// The report as HTML text, for the report page and for the saved copy.
+// Every value goes through esc(); page text is never trusted as markup.
+import { TARGETS } from "./jobs.js";
+import { ANSWERS } from "./evidence.js";
+
+export const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const day = (iso) => new Date(iso.length === 10 ? iso + "T00:00:00Z" : iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", ...(iso.length === 10 ? { timeZone: "UTC" } : {}) });
+const plural = (n, one, more = one + "s") => `${n.toLocaleString("en-US")} ${n === 1 ? one : more}`;
+const list = (items) => `<ul>${items.map((item) => `<li>${esc(item)}</li>`).join("")}</ul>`;
+
+export const STATUS = {
+  done: ["The scan is finished.", false],
+  paused: ["The scan is paused.", true],
+  "page-limit": ["The scan opened its limit of pages. Continue to open the rest.", true],
+  "signed-out": ["The app asked you to sign in. Sign in, then continue.", true],
+  "left-the-app": ["The app sent two pages in a row to another site, most likely to sign in. Sign in, then continue.", true],
+  refused: ["The app refused two pages in a row, so the scan stopped. Wait a few minutes, then continue.", true],
+  "not-loading": ["Three pages in a row did not load. Check your connection, then continue.", true],
+  "tab-closed": ["The scan tab was closed.", true],
+  running: ["The scan was interrupted.", true],
+  ready: ["The scan has not started.", true],
+};
+
+const SKIPPED = {
+  "sign-out": "sign-out links", "changes-data": "links that could change data", "opens-a-form": "forms for adding or importing", download: "downloads",
+  "not-in-plan": "upgrade pages", help: "help pages", "leaves-the-app": "links that left the app",
+};
+const OFTEN = { daily: "Most days", weekly: "Most weeks", rare: "Used" };
+
+function answerCell(row, interactive) {
+  if (!interactive) return esc(row.answer ? ANSWERS[row.answer].label : "Not answered");
+  const options = [["", "Choose"], ...Object.entries(ANSWERS).map(([value, { label }]) => [value, label])];
+  return `<select data-answer="${esc(row.key)}" aria-label="Would work stop without ${esc(row.name)}?">${options.map(([value, label]) => `<option value="${value}"${(row.answer || "") === value ? " selected" : ""}>${label}</option>`).join("")}</select>`;
+}
+
+function table(rows, { question, interactive, often }) {
+  return `<div class="scroll"><table><thead><tr><th>Feature</th>${often ? "<th>How often</th>" : ""}<th>What shows it</th>${question ? `<th>${question}</th>` : ""}</tr></thead><tbody>${rows.map((row) =>
+    `<tr><td>${esc(row.name)}${row.group ? `<small>${esc(row.group)}</small>` : ""}</td>${often ? `<td>${OFTEN[row.feature.usage] || "Used"}</td>` : ""}<td>${esc(row.because)}${row.recorded?.actions.length ? `<small>Buttons pressed most: ${esc(row.recorded.actions.slice(0, 3).map(([name]) => name).join(", "))}</small>` : ""}</td>${question ? `<td>${answerCell(row, interactive)}</td>` : ""}</tr>`).join("")}</tbody></table></div>`;
+}
+
+function jobCard(job) {
+  const state = job.ready ? `<span class="mark used">✓ Checked</span>` : `<span class="mark unknown">○ ${[
+    job.unanswered ? `${plural(job.unanswered, "answer")} needed below` : "", job.check.length ? `${plural(job.check.length, "feature")} not yet known` : ""].filter(Boolean).join(", ")}</span>`;
+  return `<div class="job"><h3>${esc(job.name)}</h3><p>${esc(job.recommendation)}</p>
+    <ol class="steps">${job.steps.map((s) => `<li>${esc(s.name)}<small>${TARGETS[s.target]}</small></li>`).join("")}</ol>
+    ${job.leaveOut.length ? `<p class="sub">Leave out, because it is idle: ${esc(job.leaveOut.join(", "))}.</p>` : ""}
+    ${job.check.length ? `<p class="sub">Check first: ${esc(job.check.join(", "))}.</p>` : ""}<p>${state}</p></div>`;
+}
+
+function planCard(plan) {
+  if (!plan) return "";
+  const p = plan.plan;
+  return `<section><h2>Replacement plan, drafted by Claude</h2><p class="sub">Drafted ${day(plan.at)}${plan.stale ? ", before the latest changes to this page" : ""}. It is a draft to check, not evidence.</p><p>${esc(p.summary)}</p>
+    ${p.phases.map((phase, i) => `<div class="job"><h3>${i + 1}. ${esc(phase.title)}</h3><p>${esc(phase.build)}</p><p class="sub">Replaces: ${esc(phase.replaces.join(", ") || "nothing yet")}. Finished when: ${esc(phase.finished_when)}</p></div>`).join("")}
+    ${p.risks.length ? `<h3>Risks</h3>${list(p.risks)}` : ""}${p.questions.length ? `<h3>Questions to answer first</h3>${list(p.questions)}` : ""}</section>`;
+}
+
+function limits(audit, scan, usage) {
+  const out = [];
+  const reasons = Object.entries(scan.skipped).filter(([reason, items]) => SKIPPED[reason] && items.length).map(([reason, items]) => `${items.length} ${SKIPPED[reason]}`);
+  if (scan.status !== "done") out.push(`The scan did not finish: ${STATUS[scan.status]?.[0] || scan.status}`);
+  if (scan.unopened.length) out.push(`${plural(scan.unopened.length, "menu")} only open with a click, so the scan did not open them: ${scan.unopened.slice(0, 12).join(", ")}. Open one yourself, then use “Add the page I'm on”.`);
+  if (scan.notOpened) out.push(`${plural(scan.notOpened, "more link")} on crowded pages ${scan.notOpened === 1 ? "was" : "were"} not opened.`);
+  if (reasons.length) out.push(`Left closed on purpose: ${reasons.join(", ")}.`);
+  if (!scan.since) out.push("Nobody confirmed that the company has used the app for over a year, so an empty list is “not yet known” and never “never used”.");
+  out.push(usage ? `The counts cover ${plural(usage.people, "person", "people")} from ${day(usage.from)} to ${day(usage.to)}. Work done by others, or at other times of year, is missing.` : "Nobody's daily use was counted. Lists and dates show what was done, not who does it or how.");
+  out.push("The scan saw what the signed-in account can see. Work done through an API or another system does not show here.");
+  out.push("No data was exported. Save a copy, and read the contract, before you cancel anything.");
+  return out;
+}
+
+export function renderReport({ audit, scan, usage = null, plan = null, offer = null, interactive = false }) {
+  const { counts } = audit;
+  const by = (bucket) => audit.rows.filter((r) => r.bucket === bucket);
+  const tile = (kind, n, label, sub) => `<div class="tile ${kind}"><b>${n.toLocaleString("en-US")}</b>${label}<div class="sub">${sub}</div></div>`;
+  const stopped = scan.status === "done" ? "" : `<p class="problem">${esc(STATUS[scan.status]?.[0] || "")} The numbers below cover the pages opened so far.</p>`;
+  const people = audit.people;
+  const save = [
+    ...audit.cancel.map((c) => `<li><b>${esc(c.what)}</b>. ${esc(c.basis)}</li>`),
+    ...(people && people.never + people.stale > 0 ? [`<li><b>${plural(people.never + people.stale, "sign-in")} to review</b>. Of ${plural(people.total, "user")}, ${people.never} never signed in and ${people.stale} ${people.stale === 1 ? "has" : "have"} not signed in for 90 days.</li>`] : []),
+  ];
+  return `<header><h1>${esc(scan.scope.label)}: what is used, and what could replace it</h1>
+    <p class="sub">Scanned ${day(scan.startedAt)}, ${plural(scan.opened, "page")} opened${usage ? `. ${plural(usage.people, "person", "people")} counted, ${day(usage.from)} to ${day(usage.to)}` : ""}.</p>${stopped}</header>
+  <div class="tiles">${tile("used", counts.used, "Used", "evidence of real use")}${tile("idle", counts.idle, "Idle", "never used, or quiet for a year")}${tile("unknown", counts.unknown, "Not yet known", "no proof either way")}${tile("jobs", audit.jobs.length, audit.jobs.length === 1 ? "Whole job" : "Whole jobs", "to replace end to end")}</div>
+  ${save.length ? `<section><h2>Could stop paying for</h2><ul>${save.join("")}</ul><p class="sub">Check your contract for notice periods first.</p></section>` : ""}
+  ${audit.jobs.length ? `<section><h2>What should replace it</h2><p class="sub">Each card is one whole job, start to finish. Only used features are rebuilt.</p>${audit.jobs.map(jobCard).join("")}</section>` : ""}
+  ${planCard(plan)}
+  ${by("used").length ? `<section><h2><span class="mark used">✓</span> Used</h2><p class="sub">Say whether work would stop without each one. That decides what the replacement must do.</p>${table(by("used"), { question: "Would work stop?", interactive, often: true })}</section>` : ""}
+  ${by("idle").length ? `<section><h2><span class="mark idle">–</span> Idle</h2><p class="sub">Never used, or nothing new for 13 months.</p>${table(by("idle"), { question: "Would work stop?", interactive })}</section>` : ""}
+  ${by("unknown").length ? `<section><h2><span class="mark unknown">?</span> Not yet known</h2><p class="sub">These are not called unused. Counting real use for a few weeks settles most of them.</p>${table(by("unknown"), {})}</section>` : ""}
+  ${by("not-in-plan").length ? `<section><h2>Not in your plan</h2><p>${esc(by("not-in-plan").map((r) => r.name).join(", "))}</p></section>` : ""}
+  ${by("settings").length ? `<section><h2>Settings screens found</h2><p>${esc(by("settings").map((r) => r.name).join(", "))}</p>${audit.logs.length ? `<p class="sub">Logs that could show more: ${esc(audit.logs.join(", "))}.</p>` : ""}</section>` : ""}
+  <section><h2>What this does not show</h2>${list(limits(audit, scan, usage))}</section>
+  ${offer?.url?.startsWith("https://") ? `<section class="offer"><p class="sub">${esc(offer.seller)}</p><h2>${esc(offer.name)}, ${esc(offer.price)}</h2><p>${esc(offer.promise)}</p>${offer.guarantee ? `<p class="sub">${esc(offer.guarantee)}</p>` : ""}<p><a class="button main" href="${esc(offer.url)}" target="_blank" rel="noopener">${esc(offer.button || "Book the review")}</a></p><p class="sub">Optional. This page is not sent anywhere unless you share it.</p></section>` : ""}
+  <footer>Every result cites what was seen. Fixed rules decide the result, not a model.</footer>`;
+}
+
+export function standalone(body, css, title) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>${esc(title)}</title><style>${css}</style></head><body><main>${body}</main></body></html>`;
+}

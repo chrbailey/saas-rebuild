@@ -53,6 +53,9 @@ function rawSegments(url) {
   return u ? u.pathname.split("/").filter(Boolean).map(decode) : [];
 }
 
+/** Signing in and out is not a feature of the app. */
+export const isSignIn = (key) => /^\/(.*\/)?(log[-_]?(in|out|off)|sign[-_]?(in|out|on|off|up)|sso|saml|oauth2?|authenticate|mfa|2fa|(forgot|reset)[-_]password)([/?#]|$)/i.test(key);
+
 /** Segments that name the customer's account rather than a screen or record. */
 export function accountIds(urls) {
   const before = new Map();

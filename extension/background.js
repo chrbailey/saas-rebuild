@@ -1,0 +1,64 @@
+// Two jobs: open the panel for the tab that was clicked, and keep the staff counts.
+import { addEvent, localDay } from "./lib/recording.js";
+import { attach, detach, stateOf } from "./counting.js";
+import { LOG, read, remove, write } from "./store.js";
+
+chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
+
+chrome.action.onClicked.addListener((tab) => {
+  // open() must run inside the click, before anything is awaited.
+  chrome.sidePanel.open({ windowId: tab.windowId });
+  chrome.storage.session.set({ target: { url: tab.url || "", at: Date.now() } });
+});
+
+// Every change to the counts happens here, one at a time, so none is lost.
+let queue = Promise.resolve();
+const next = (work) => (queue = queue.then(work, work));
+
+async function handle(message, sender) {
+  const log = await read(LOG);
+  const ours = sender.url?.startsWith(chrome.runtime.getURL(""));
+  if (ours && message.type === "forget") { await detach(); await remove(LOG); return "off"; }
+  if (stateOf(log) === "off") return "off";
+  if (ours && message.type === "stop") { await detach(); await write(LOG, { ...log, ended: true }); return "off"; }
+  if (message.type === "toggle") {
+    log.paused = !log.paused;
+    await write(LOG, log);
+  } else if (message.type === "use") {
+    // The page's words come this far and no further: addEvent keeps listed words only.
+    // A button inside a frame belongs to the screen around it.
+    const url = sender.frameId ? sender.tab?.url : message.url;
+    const outcome = addEvent(log, { kind: message.kind === "press" ? "press" : "open", url, label: message.label });
+    if (outcome === "ended") { log.ended = true; await detach(); }
+    if (outcome !== "ignored") await write(LOG, log);
+  }
+  return stateOf(log);
+}
+
+chrome.runtime.onMessage.addListener((message, sender, reply) => {
+  if (sender.id !== chrome.runtime.id) return false;
+  next(() => handle(message, sender)).then(reply, () => reply("off"));
+  return true;
+});
+
+async function showBadge(log) {
+  const state = stateOf(log);
+  await chrome.action.setBadgeBackgroundColor({ color: state === "paused" ? "#6b6862" : "#b3372f" });
+  await chrome.action.setBadgeText({ text: { on: "ON", paused: "II", off: "" }[state] });
+}
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && LOG in changes) showBadge(changes[LOG].newValue);
+});
+
+// Chrome forgets the badge at restart, and the page script when the extension updates.
+async function resume() {
+  const log = await read(LOG);
+  if (stateOf(log) !== "off") {
+    if (log.until < localDay()) { await write(LOG, { ...log, ended: true }); await detach(); return; }
+    await attach(log.scope.origins);
+  }
+  await showBadge(log);
+}
+chrome.runtime.onStartup.addListener(() => next(resume));
+chrome.runtime.onInstalled.addListener(() => next(resume));

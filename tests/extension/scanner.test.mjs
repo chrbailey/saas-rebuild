@@ -127,3 +127,32 @@ test("a page opened by hand joins the scan", async () => {
   assert.equal(scan.queue.length, 1);
   assert.throws(() => addPage(scan, facts("/x", { url: "https://other.test/x" })), /another site/);
 });
+
+test("one link that leaves the app is noted; two in a row look like sign-in and stop the scan", async () => {
+  const links = nav(["/a", "Orders"], ["/b", "Bills"], ["/c", "Tasks"], ["/d", "Deals"]);
+  const once = app({ "/home": facts("/home", { links }), "/a": { left: true } });
+  const scan = await runScan(start(), once.driver, quick);
+  assert.equal(scan.status, "done");
+  assert.deepEqual(scan.skipped["leaves-the-app"].map((s) => s.path), ["/a"]);
+  assert.equal(scan.pages["/a"], undefined);
+
+  let signedIn = false;
+  const gate = (path) => () => (signedIn ? facts(path) : { left: true });
+  const { visited, driver } = app({ "/home": facts("/home", { links }), "/a": gate("/a"), "/b": gate("/b") });
+  const saved = JSON.parse(JSON.stringify(await runScan(start(), driver, quick)));
+  assert.equal(saved.status, "left-the-app");
+  assert.equal(saved.skipped["leaves-the-app"], undefined);
+  signedIn = true;
+  assert.equal((await runScan(saved, driver, quick)).status, "done");
+  assert.deepEqual(visited, ["/home", "/a", "/b", "/a", "/b", "/c", "/d"]);
+});
+
+test("pages that always leave the app cannot trap the scan", async () => {
+  const links = nav(["/a", "Orders"], ["/b", "Bills"], ["/c", "Tasks"]);
+  const { driver } = app({ "/home": facts("/home", { links }), "/a": { left: true }, "/b": { left: true } });
+  const scan = await runScan(start(), driver, quick);
+  assert.equal(scan.status, "left-the-app");
+  assert.equal((await runScan(scan, driver, quick)).status, "done");
+  assert.equal(scan.skipped["leaves-the-app"].length, 2);
+  assert.equal(scan.pages["/c"].status, "opened");
+});
