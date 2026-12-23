@@ -80,24 +80,24 @@ test("a sign-in page stops the scan, and it carries on from the same place", asy
 });
 
 test("two refusals in a row stop the scan; a page the role cannot see does not", async () => {
-  const links = nav(["/a", "Orders"], ["/b", "Bills"], ["/c", "Tasks"], ["/d", "Deals"]);
-  const refused = app({ "/home": facts("/home", { links }), "/a": facts("/a", { status: 403 }), "/b": facts("/b", { status: 403 }) });
+  const links = nav(["/orders", "Orders"], ["/bills", "Bills"], ["/tasks", "Tasks"], ["/deals", "Deals"]);
+  const refused = app({ "/home": facts("/home", { links }), "/orders": facts("/orders", { status: 403 }), "/bills": facts("/bills", { status: 403 }) });
   assert.equal((await runScan(start(), refused.driver, quick)).status, "refused");
-  assert.deepEqual(refused.visited, ["/home", "/a", "/b"]);
-  const role = app({ "/home": facts("/home", { links }), "/a": facts("/a", { denied: true }), "/b": facts("/b", { denied: true }) });
+  assert.deepEqual(refused.visited, ["/home", "/orders", "/bills"]);
+  const role = app({ "/home": facts("/home", { links }), "/orders": facts("/orders", { denied: true }), "/bills": facts("/bills", { denied: true }) });
   const scan = await runScan(start(), role.driver, quick);
   assert.equal(scan.status, "done");
-  assert.equal(scan.pages["/a"].status, "denied");
-  const slow = app({ "/home": facts("/home", { links }), "/a": facts("/a", { status: 429 }) });
-  assert.equal((await runScan(start(), slow.driver, quick)).status, "refused");
+  assert.equal(scan.pages["/orders"].status, "denied");
+  const slow = app({ "/home": facts("/home", { links }), "/orders": facts("/orders", { status: 429 }) });
+  assert.equal((await runScan(start(), slow.driver, quick)).status, "too-fast");
 });
 
 test("pages that fail to load are noted, and three in a row stop the scan", async () => {
-  const links = nav(["/a", "Orders"], ["/b", "Bills"], ["/c", "Tasks"], ["/d", "Deals"]);
-  const { driver } = app({ "/home": facts("/home", { links }), "/a": null, "/b": null, "/c": null });
+  const links = nav(["/orders", "Orders"], ["/bills", "Bills"], ["/tasks", "Tasks"], ["/deals", "Deals"]);
+  const { driver } = app({ "/home": facts("/home", { links }), "/orders": null, "/bills": null, "/tasks": null });
   const scan = await runScan(start(), driver, quick);
   assert.equal(scan.status, "not-loading");
-  assert.equal(scan.pages["/a"].status, "error");
+  assert.equal(scan.pages["/orders"].status, "error");
 });
 
 test("redirects do not invent features", async () => {
@@ -129,30 +129,103 @@ test("a page opened by hand joins the scan", async () => {
 });
 
 test("one link that leaves the app is noted; two in a row look like sign-in and stop the scan", async () => {
-  const links = nav(["/a", "Orders"], ["/b", "Bills"], ["/c", "Tasks"], ["/d", "Deals"]);
-  const once = app({ "/home": facts("/home", { links }), "/a": { left: true } });
+  const links = nav(["/orders", "Orders"], ["/bills", "Bills"], ["/tasks", "Tasks"], ["/deals", "Deals"]);
+  const once = app({ "/home": facts("/home", { links }), "/orders": { left: true } });
   const scan = await runScan(start(), once.driver, quick);
   assert.equal(scan.status, "done");
-  assert.deepEqual(scan.skipped["leaves-the-app"].map((s) => s.path), ["/a"]);
-  assert.equal(scan.pages["/a"], undefined);
+  assert.deepEqual(scan.skipped["leaves-the-app"].map((s) => s.path), ["/orders"]);
+  assert.equal(scan.pages["/orders"], undefined);
 
   let signedIn = false;
   const gate = (path) => () => (signedIn ? facts(path) : { left: true });
-  const { visited, driver } = app({ "/home": facts("/home", { links }), "/a": gate("/a"), "/b": gate("/b") });
+  const { visited, driver } = app({ "/home": facts("/home", { links }), "/orders": gate("/orders"), "/bills": gate("/bills") });
   const saved = JSON.parse(JSON.stringify(await runScan(start(), driver, quick)));
   assert.equal(saved.status, "left-the-app");
   assert.equal(saved.skipped["leaves-the-app"], undefined);
   signedIn = true;
   assert.equal((await runScan(saved, driver, quick)).status, "done");
-  assert.deepEqual(visited, ["/home", "/a", "/b", "/a", "/b", "/c", "/d"]);
+  assert.deepEqual(visited, ["/home", "/orders", "/bills", "/orders", "/bills", "/tasks", "/deals"]);
 });
 
 test("pages that always leave the app cannot trap the scan", async () => {
-  const links = nav(["/a", "Orders"], ["/b", "Bills"], ["/c", "Tasks"]);
-  const { driver } = app({ "/home": facts("/home", { links }), "/a": { left: true }, "/b": { left: true } });
+  const links = nav(["/orders", "Orders"], ["/bills", "Bills"], ["/tasks", "Tasks"]);
+  const { driver } = app({ "/home": facts("/home", { links }), "/orders": { left: true }, "/bills": { left: true } });
   const scan = await runScan(start(), driver, quick);
   assert.equal(scan.status, "left-the-app");
   assert.equal((await runScan(scan, driver, quick)).status, "done");
   assert.equal(scan.skipped["leaves-the-app"].length, 2);
-  assert.equal(scan.pages["/c"].status, "opened");
+  assert.equal(scan.pages["/tasks"].status, "opened");
+});
+
+test("a scan cut off in the middle of a page opens that page again", async () => {
+  const pages = { "/home": facts("/home", { links: nav(["/orders", "Orders"], ["/bills", "Bills"]) }) };
+  const { driver } = app(pages);
+  let saved = null;
+  // The panel closes while /orders is loading: what was last saved is all that is left.
+  const cut = { visit: (url) => (url.endsWith("/orders") ? new Promise(() => {}) : driver.visit(url)) };
+  runScan(start(), cut, { ...quick, onProgress: async (scan, item) => { if (item?.key === "/orders") saved = JSON.stringify(scan); } });
+  while (!saved) await new Promise((resolve) => setTimeout(resolve, 5));
+  const scan = await runScan(JSON.parse(saved), driver, quick);
+  assert.equal(scan.status, "done");
+  assert.deepEqual(Object.keys(scan.pages).sort(), ["/bills", "/home", "/orders"]);
+});
+
+test("one page that always looks like a sign-in or a robot check is passed over", async () => {
+  const links = nav(["/orders", "Orders"], ["/bills", "Bills"], ["/tasks", "Tasks"]);
+  for (const [odd, status] of [[{ login: true }, "signed-out"], [{ captcha: true }, "challenged"]]) {
+    const { driver } = app({ "/home": facts("/home", { links }), "/orders": facts("/orders", odd) });
+    const scan = await runScan(start(), driver, quick);
+    assert.equal(scan.status, status);
+    assert.equal((await runScan(scan, driver, quick)).status, "done");
+    assert.equal(scan.pages["/orders"].status, "unread");
+    assert.equal(scan.pages["/tasks"].status, "opened");
+  }
+  const out = app({ "/home": facts("/home", { links }), "/orders": facts("/orders", { login: true }), "/bills": facts("/bills", { login: true }), "/tasks": facts("/tasks", { login: true }) });
+  const scan = await runScan(start(), out.driver, quick);
+  for (let n = 0; n < 3; n += 1) assert.equal((await runScan(scan, out.driver, quick)).status, "signed-out", "a real sign-out keeps every page waiting");
+  assert.equal(scan.queue.length, 3);
+});
+
+test("waiting addresses that were lost at a restart are found again from the front page", async () => {
+  const links = nav(["/orders", "Orders"], ["/bills", "Bills"]);
+  const { driver } = app({ "/home": facts("/home", { links }), "/": facts("/home", { links }) });
+  const scan = await runScan(start(), driver, { limits: { pauseMs: 0, pages: 1 } });
+  scan.queue = scan.queue.map(({ href, ...item }) => ({ ...item, href: null }));
+  scan.queue.push({ href: null, key: "/gone", label: "Gone", group: "", area: "nav" });
+  await runScan(scan, driver, quick);
+  assert.equal(scan.status, "done");
+  assert.equal(scan.pages["/orders"].status, "opened");
+  assert.equal(scan.pages["/gone"].status, "queued");
+  assert.equal(scan.pages["/home"].name, "Home");
+});
+
+test("a scan that found no menu starts again from the page the admin has open", async () => {
+  const { visited, driver } = app({ "/home": facts("/home"), "/start": facts("/start", { links: nav(["/orders", "Orders"]) }) });
+  const scan = await runScan(start(), driver, quick);
+  assert.equal(scan.status, "no-menu");
+  assert.equal((await runScan(scan, driver, { ...quick, from: HOST + "/start" })).status, "done");
+  assert.deepEqual(visited, ["/home", "/start", "/orders"]);
+});
+
+test("a menu entry's name is reported when it could be a person, and never kept", async () => {
+  const heard = [];
+  const { driver } = app({ "/home": facts("/home", { links: [...main(["/kudos", "Kudos"]), ...nav(["/kudos", "Kudos"], ["/orders", "Orders"])] }) });
+  const scan = await runScan(start(), driver, { ...quick, unsure: (key, label) => heard.push([key, label]) });
+  assert.deepEqual(heard.map(([, label]) => label), ["Kudos"]);
+  assert.equal(scan.pages[heard[0][0]].name, "Unnamed screen");
+  assert.doesNotMatch(JSON.stringify(scan), /kudos/i);
+});
+
+test("three failed pages are tried once more when the scan goes on", async () => {
+  const links = nav(["/orders", "Orders"], ["/bills", "Bills"], ["/tasks", "Tasks"], ["/deals", "Deals"]);
+  let down = true;
+  const page = (path) => () => (down ? facts(path, { status: 503 }) : facts(path));
+  const { driver } = app({ "/home": facts("/home", { links }), "/orders": page("/orders"), "/bills": page("/bills"), "/tasks": page("/tasks") });
+  const scan = await runScan(start(), driver, quick);
+  assert.equal(scan.status, "not-loading");
+  down = false;
+  await runScan(scan, driver, quick);
+  assert.equal(scan.status, "done");
+  assert.ok(Object.values(scan.pages).every((p) => p.status === "opened"));
+  assert.equal(scan.pages["/orders"].name, "Orders");
 });

@@ -26,7 +26,7 @@ const RECORDS = has("invoices?|estimates?|quotes?|quotations?|proposals?|orders?
 
 /** @returns {{type: string, kind: string}} kind uses the feature-inventory vocabulary. */
 export function classifyRoute(label, key = "") {
-  const path = key.replace(/[?#=&]/g, "/").split("/").filter((s) => s && !s.startsWith(":")).join(" ").replace(/[-_.]/g, " ");
+  const path = key.replace(/[?#=&]/g, "/").split("/").filter((s) => s && !/^[:~]/.test(s)).join(" ").replace(/[-_.]/g, " ");
   // The menu's own name is the better witness; the address settles the rest.
   for (const text of [label, path]) {
     if (!text) continue;
@@ -43,19 +43,22 @@ const titled = (words) => words.map((w) => w.charAt(0).toUpperCase() + w.slice(1
 export function nameFromKey(key) {
   const segments = key.split("?")[0].split(/[/#]/).filter((s) => s && !s.startsWith(":") && !/^(app|index|list|view|all|home|\d-\d+)$/.test(s));
   const last = safePath("/" + (segments.at(-1) || "home")).slice(1);
-  return last === ":x" ? "Unnamed screen" : titled(last.replace(/\.\w+$/, "").split(/[-_]/)).slice(0, 60) || "Home";
+  return last === ":x" ? NO_NAME : titled(last.replace(/\.\w+$/, "").split(/[-_]/)).slice(0, 60) || "Home";
+}
+
+export const NO_NAME = "Unnamed screen";
+/** A menu label without its counter: "Inbox (12)" is "Inbox". Empty when it holds an address, a price, or a long number. */
+export function tidy(label) {
+  const text = String(label || "").replace(/\s+/g, " ").replace(/\s*[(\[]?\b\d[\d,]*\+?[)\]]?$/, "").trim();
+  return text.length > 60 || /[@$€£]|\d{4,}/.test(text) ? "" : text;
 }
 
 /**
- * A screen's name. The app's own label is kept when it reads like a feature:
- * it has a listed word or matches the address. "Jane Smith" on the profile menu
- * does neither, so the address names it instead.
+ * A screen's name. The app's own label is kept when it has a listed word.
+ * "Jane Smith" on the profile menu has none, so the address names the screen,
+ * or nobody does until the admin says the label is a feature.
  */
 export function screenName(label, key) {
-  const text = String(label || "").replace(/\s+/g, " ").replace(/\s*[(\[]?\b\d[\d,]*\+?[)\]]?$/, "").trim();
-  if (!text || text.length > 60 || /[@$€£]|\d{4,}/.test(text)) return nameFromKey(key);
-  const words = text.toLowerCase().match(/\p{L}+/gu) || [];
-  const slug = key.toLowerCase().replace(/[^a-z]/g, "");
-  const reads = words.some((w) => knownWord(w)) || slug.includes(words.join(""));
-  return reads ? text : nameFromKey(key);
+  const text = tidy(label);
+  return (text.match(/\p{L}+/gu) || []).some((w) => knownWord(w)) ? text : nameFromKey(key);
 }

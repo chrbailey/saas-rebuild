@@ -38,6 +38,7 @@ export async function start() {
   }
   return {
     app, context, errors,
+    worker: () => context.serviceWorkers()[0],
     async openPanel() {
       const panel = await open("panel.html");
       await panel.setViewportSize({ width: 420, height: 900 });

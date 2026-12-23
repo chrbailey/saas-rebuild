@@ -17,7 +17,8 @@ test("a person's name in a menu does not become a screen name", () => {
   assert.equal(screenName("Jane Smith", "/settings/profile"), "Profile");
   assert.equal(screenName("jane.q@acme.test", "/me"), "Me");
   assert.equal(screenName("Zanzibar Holdings", "/zz9"), "Unnamed screen");
-  assert.equal(screenName("Tessitura", "/tessitura"), "Tessitura");
+  assert.equal(screenName("Ottoline Vex", "/u/ottoline-vex"), "Unnamed screen", "an address can hold the same name");
+  assert.equal(screenName("Zanzibar", "/projects/zanzibar"), "Unnamed screen");
   assert.equal(screenName("Inbox 12", "/inbox"), "Inbox");
   assert.equal(screenName("Lease abstracts", "/abstracts"), "Lease abstracts");
   assert.equal(nameFromKey("/contacts/:account/objects/0-3/list"), "Objects");

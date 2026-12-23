@@ -37,12 +37,14 @@ test("'never' needs the whole life of the account", () => {
   assert.equal(one({ ...empty, hidden: true, settled: false }).feature.usage, "unknown");
   const never = page("Workflows", "/workflows", { tables: [list(5, 5, lastRun(0, 5, null))] });
   assert.equal(one(never).feature.usage, "never");
+  assert.equal(one({ ...never, tables: [list(null, 5, lastRun(0, 5, null))] }).feature.usage, "unknown", "the page does not say the list is complete");
   assert.equal(one({ ...never, tables: [list(50, 5, lastRun(0, 5, null))] }).feature.usage, "unknown", "only part of the list was on screen");
   assert.equal(one({ ...never, tables: [list(5, 5, lastRun(0, 0, null, { never: 5 }))] }).feature.usage, "unknown", "a blank is not 'never'");
 });
 
 test("the vendor's sample records are not use", () => {
   assert.equal(one(page("Contacts", "/contacts", { tables: [{ ...list(2, 2), samples: 2 }] })).bucket, "unknown");
+  assert.equal(one(page("Contacts", "/contacts", { tables: [{ ...list(null, 2), samples: 2 }] })).bucket, "unknown");
   assert.equal(one(page("Contacts", "/contacts", { tables: [{ ...list(3, 3), samples: 2 }] })).bucket, "used");
 });
 
@@ -92,6 +94,8 @@ test("a person's answer decides keep and drop", () => {
   assert.equal(after.interviews.length, 2);
   const needed = buildAudit({ scan: scanOf(pages), usage: null, answers: { "/quotes": "stops" }, now: NOW });
   assert.notEqual(needed.rows[1].feature.verdict, "DROP");
+  const slows = buildAudit({ scan: scanOf(pages), usage: null, answers: { "/quotes": "slows" }, now: NOW });
+  assert.notEqual(slows.rows[1].feature.verdict, "DROP", "someone still leans on it");
 });
 
 test("used features become whole jobs with one target each", () => {
@@ -119,8 +123,11 @@ test("what could be cancelled is only what is idle with nothing left to check", 
     page("Billing", "/settings/billing", { seats: [{ used: 4, total: 10 }] }),
     page("Users", "/settings/users", { tables: [list(10, 10, lastRun(7, 3, "2026-12-20", { header: "Last login", stale90: 2 }))] }),
   ]), usage: null, answers: {}, now: NOW });
-  assert.deepEqual(audit.cancel.map((c) => c.what), ["Marketing", "6 unused seats"]);
-  assert.deepEqual(audit.people, { total: 10, never: 3, stale: 2 });
+  assert.deepEqual(audit.cancel.map((c) => c.what), ["6 unused seats"], "a module needs a person's word first");
+  const say = (marketing) => buildAudit({ scan: scanOf([quiet("Campaigns", "/campaigns", "Marketing"), quiet("Contacts", "/contacts", "Marketing")]), answers: { "/campaigns": "fine", "/contacts": marketing }, now: NOW });
+  assert.deepEqual(say("fine").cancel.map((c) => c.what), ["Marketing"]);
+  assert.deepEqual(say("slows").cancel, []);
+  assert.deepEqual(audit.people, { total: 10, read: 10, never: 3, stale: 2 });
   assert.ok(audit.rows.every((r) => r.name !== "Users" || r.bucket === "settings"));
 });
 
@@ -128,4 +135,13 @@ test("pages outside the plan or the role are not reported as unused", () => {
   assert.equal(one(page("Forecast", "/forecast", { status: "locked" })).bucket, "not-in-plan");
   assert.equal(one(page("Payroll", "/payroll", { status: "denied", tables: [list(0, 0)], empty: true })).bucket, "unknown");
   assert.equal(one(page("Payroll", "/payroll", { status: "error" })).bucket, "unknown");
+});
+
+test("a page name that covers part of a list cannot prove 'never'", () => {
+  for (const name of ["Overdue invoices", "My tasks", "Open tickets"]) assert.equal(one(page(name, "/x", { type: "data", tables: [list(0, 0)], empty: true })).bucket, "unknown", name);
+});
+
+test("two menu entries that share an address are two features", () => {
+  const audit = buildAudit({ scan: scanOf([page("Shop", "/admin.php"), page("Orders", "/admin.php?page=orders"), page("Deals", "/deals"), page("Deals", "/deals?view=board")]), now: NOW });
+  assert.deepEqual(audit.rows.map((r) => r.name), ["Shop", "Orders", "Deals"]);
 });

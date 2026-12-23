@@ -80,6 +80,10 @@ def test_evidence_ids_are_unique(made):
     lambda b: b.update(schema_version="0.1.0"),
     lambda b: b["feature_inventory"][5].update(usage="never", unused_reason="unknown"),
     lambda b: b["feature_inventory"][2].update(verdict="DROP"),
+    lambda b: b.update(interviews="Work stops without it."),
+    lambda b: b["interviews"][0].update(text="Jane Smith says keep it."),
+    lambda b: b["interviews"][0].update(feature_id="no-such-feature"),
+    lambda b: b["interviews"][0]["session"].update(collected_by="Jane Smith"),
 ])
 def test_a_changed_file_is_refused(made, tmp_path, change):
     bundle = copy.deepcopy(made["bundle"])
@@ -100,3 +104,15 @@ def test_csv_cells_cannot_run_as_formulas(made):
     lines = made["csv"].lstrip("\ufeff").splitlines()
     assert len(lines) == 9
     assert not any(line.startswith(("=", "+", "-", "@")) for line in lines)
+
+
+@pytest.mark.parametrize("content", [
+    b"\xff\xfe\x00not text", b"[1, 2]", b"{", b'{"type": "saas-rebuild/usage-audit", "version": 1, "schema_version": "0.13.0", "feature_inventory": []}',
+    b'{"type": "saas-rebuild/usage-audit", "version": 1, "schema_version": "0.13.0", "feature_inventory": [{"id": "a", "evidence": "x"}]}',
+])
+def test_a_damaged_file_gets_a_plain_message(tmp_path, content):
+    (tmp_path / "audit.json").write_bytes(content)
+    done = subprocess.run([sys.executable, str(SKILL / "tools/import_audit.py"), str(tmp_path / "audit.json"), str(tmp_path / "run")], text=True, capture_output=True)
+    assert done.returncode == 1
+    assert done.stderr.startswith("not loaded: ") and "Traceback" not in done.stderr
+    assert not (tmp_path / "run").exists()

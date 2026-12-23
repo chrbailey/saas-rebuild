@@ -8,6 +8,27 @@ export const answersKey = (host) => `answers:${host}`;
 export const filesKey = (host) => `staff-files:${host}`;
 export const planKey = (host) => `plan:${host}`;
 export const LOG = "log";
+const linksKey = (host) => `links:${host}`;
+const namesKey = (host) => `names:${host}`;
+
+// An address or a menu name can hold a customer's or a person's name. Both stay in
+// this browser's memory until it closes; the saved scan holds neither.
+export async function saveScan(scan, names = {}) {
+  const { host } = scan.scope;
+  await chrome.storage.session.set({ [linksKey(host)]: Object.fromEntries(scan.queue.map((item) => [item.key || "", item.href])), [namesKey(host)]: names });
+  await write(scanKey(host), { ...scan, queue: scan.queue.map((item) => ({ ...item, href: null })) });
+}
+export async function loadScan(host) {
+  const scan = await read(scanKey(host));
+  if (!scan) return { scan: null, names: {} };
+  const held = await chrome.storage.session.get([linksKey(host), namesKey(host)]);
+  const links = held[linksKey(host)] || {};
+  return { scan: { ...scan, queue: scan.queue.map((item) => ({ ...item, href: links[item.key || ""] || null })) }, names: held[namesKey(host)] || {} };
+}
+export async function forgetScan(host) {
+  await chrome.storage.session.remove([linksKey(host), namesKey(host)]);
+  await remove(scanKey(host), answersKey(host), filesKey(host), planKey(host));
+}
 
 /** "app.hubspot.com" -> "hubspot.com"; null for an address with no public suffix. */
 export async function registrable(host) {

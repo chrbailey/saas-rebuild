@@ -46,3 +46,8 @@ test("page text cannot become markup in the report or the saved copy", () => {
   const saved = standalone(renderReport({ audit, scan }), "", "x");
   assert.doesNotMatch(saved, /<select|<script/);
 });
+
+test("a link that sounded like an action is named, so a real feature is not lost", () => {
+  const html = renderReport({ audit, scan: { ...scan, skipped: { "changes-data": [{ label: "Refund requests", path: "/refund-requests" }, { label: "Email …", path: "/x" }] } } });
+  assert.match(html, /did not: Refund requests\. If one is a normal screen/);
+});

@@ -1,18 +1,20 @@
 // The side panel: scan this app, add staff counts, or count for someone else.
 import { addPage, createScan, runScan } from "./lib/scanner.js";
 import { inScope, scopeFor } from "./lib/routes.js";
+import { NO_NAME, classifyRoute } from "./lib/classify.js";
 import { ROLES, localDay, makeSetup, makeUsageFile, mergeUsage, readSetup, readUsageFile } from "./lib/recording.js";
 import { fileName } from "./lib/bundle.js";
 import { STATUS, esc } from "./lib/report-view.js";
 import { clearRules, openScanTab, readTab } from "./scan-tab.js";
 import { startCounting, stateOf } from "./counting.js";
-import { LOG, answersKey, download, filesKey, pickFiles, planKey, read, registrable, remove, scanKey, write } from "./store.js";
+import { LOG, download, filesKey, forgetScan, loadScan, pickFiles, read, registrable, remove, saveScan, write } from "./store.js";
 
 const PAGES = 150;
 const YEAR = 366;
 const view = document.getElementById("view");
 let scope = null;      // the app in the tab that was clicked
 let scan = null;       // its saved scan
+let names = {};        // menu names that could be a person's, held in memory for the admin to check
 let live = null;       // the scan running in this panel: { stop, name }
 let signInTab = null;  // a scan tab left open for the person to sign in
 let setup = null;      // a setup file waiting for this person's yes
@@ -40,7 +42,7 @@ async function findApp() {
   let host = "";
   try { host = new URL(url).host; } catch { /* no app yet */ }
   scope = host ? scopeFor(url, await registrable(host)) : null;
-  scan = scope ? await read(scanKey(scope.host)) : null;
+  ({ scan, names } = scope ? await loadScan(scope.host) : { scan: null, names: {} });
 }
 
 // ---- screens
@@ -52,7 +54,7 @@ function startScreen() {
   return `<h1>Check ${esc(scope.host)}</h1>
   <section><h2>See what is used</h2>
     <p>The scan opens each page in the app's menus, in a new tab, and writes down feature names, counts and dates.</p>
-    <p class="sub">It only follows links. It presses no buttons and blocks edit and delete requests in that tab. Everything it writes down stays in this browser.</p>
+    <p class="sub">It only follows links. It presses no buttons, and in that tab it blocks requests to this app that edit or delete. Everything it writes down stays in this browser.</p>
     <label class="check"><input type="checkbox" id="allowed"><span>I am allowed to review this account</span></label>
     <label class="check"><input type="checkbox" id="longlived"><span>My company has used this app for more than a year</span></label>
     <div class="row">${button("scan", "Scan this app", "main")}</div></section>`;
@@ -64,8 +66,19 @@ function runningScreen() {
   <section><div class="live">${plural(scan.opened, "page")}</div><p class="sub">opened, ${waiting} waiting</p>
     <progress value="${scan.opened}" max="${Math.max(1, scan.opened + waiting)}" aria-label="Pages opened"></progress>
     <p>${live.name ? `Now reading: ${esc(live.name)}` : "Starting"}</p>
-    <p class="sub">Keep this panel and the scan tab open. Closing either one pauses the scan.</p>
+    <p class="sub">Keep this panel open and the scan tab in front. Some pages do not load in a background tab. Closing either one pauses the scan.</p>
     <div class="row">${button("pause", live.stop ? "Pausing" : "Pause")}</div></section>`;
+}
+
+/** Menu names that were not kept, for screens that have no name yet. */
+const unnamed = () => Object.entries(names).filter(([key]) => (scan.pages[key]?.name ?? scan.queue.find((item) => item.key === key)?.label) === NO_NAME);
+
+function namesSection() {
+  const waiting = unnamed();
+  if (!waiting.length) return "";
+  return `<section><h2>Are these parts of the app?</h2><p>These menu names could be a person's or a customer's, so the scan did not keep them. Tick each one that is a feature.</p>
+    ${waiting.slice(0, 40).map(([key, label]) => `<label class="check"><input type="checkbox" data-name="${esc(key)}"><span>${esc(label)}</span></label>`).join("")}
+    <div class="row">${button("names", "Keep the ticked names")}</div></section>`;
 }
 
 async function resultScreen() {
@@ -76,6 +89,7 @@ async function resultScreen() {
   return `<h1>${esc(scope.host)}</h1>
   <section><div class="live">${plural(found, "screen")}</div><p>${esc(message)}</p>
     <div class="row">${button("report", "Open the report", "main")}${more || scan.queue.length ? button("continue", "Continue the scan") : ""}</div></section>
+  ${namesSection()}
   <section><h2>Add a page the scan missed</h2><p>Open the page yourself in the app, then add it. If a menu is closed, open it first: its links are added too.</p>
     <div class="row">${button("add", "Add the page I'm on")}</div></section>
   <section><h2>Count real use</h2>
@@ -126,6 +140,10 @@ async function draw() {
 async function scanNow() {
   const limits = { pages: scan.opened + PAGES };
   live = { stop: false, name: "" };
+  const from = await startUrl();
+  const line = chrome.runtime.connect({ name: "scan" });
+  // Chrome stops an idle background worker after 30 seconds, and the line with it.
+  const beat = setInterval(() => line.postMessage("on"), 20000);
   await draw();
   await navigator.locks.request("scan", { ifAvailable: true }, async (lock) => {
     if (!lock) throw new Error("A scan is already running in another window.");
@@ -134,18 +152,24 @@ async function scanNow() {
       tab = await openScanTab(scope, { tabId: signInTab });
       signInTab = null;
       await runScan(scan, tab, {
-        limits, shouldStop: () => live.stop,
+        limits, from, shouldStop: () => live.stop,
+        unsure: (key, label) => { names[key] = label; },
         onProgress: async (_, item) => {
           live.name = item ? item.label : "";
-          await write(scanKey(scope.host), scan);
+          await saveScan(scan, names);
           await draw();
         },
       });
     } finally {
       // The scan tab stays open only when the person has to sign in there.
-      if (tab && ["signed-out", "left-the-app"].includes(scan.status)) { signInTab = tab.id; await clearRules(); } else await (tab ? tab.close() : clearRules());
+      if (tab && ["signed-out", "left-the-app", "challenged"].includes(scan.status)) { signInTab = tab.id; await clearRules(); } else await (tab ? tab.close() : clearRules());
     }
-  }).finally(() => { live = null; });
+  }).finally(() => {
+    live = null;
+    clearInterval(beat);
+    line.postMessage("done");
+    line.disconnect();
+  });
 }
 
 async function ask(origins) {
@@ -158,6 +182,7 @@ const actions = {
     const longLived = document.getElementById("longlived").checked;
     const url = await startUrl();
     await ask(scope.origins);
+    names = {};
     scan = createScan({ startUrl: url, scope, since: longLived ? localDay(Date.now() - YEAR * 86400000) : null });
     await scanNow();
   },
@@ -172,9 +197,21 @@ const actions = {
     if (!inScope(tab?.url || "", scope)) throw new Error(`Open the page in ${scope.host} first.`);
     const facts = await readTab(tab.id, scope);
     if (!facts) throw new Error("This page could not be read.");
-    const page = addPage(scan, facts);
-    await write(scanKey(scope.host), scan);
+    const page = addPage(scan, facts, (key, label) => { names[key] = label; });
+    await saveScan(scan, names);
     note = page?.status === "opened" ? `Added “${page.name}”.${scan.queue.length ? ` ${plural(scan.queue.length, "new link")} found. Continue the scan to open ${scan.queue.length === 1 ? "it" : "them"}.` : ""}` : "That page is already in the scan.";
+  },
+  async names() {
+    const ticked = new Set([...document.querySelectorAll("[data-name]:checked")].map((box) => box.dataset.name));
+    for (const [key, label] of unnamed().slice(0, 40)) {
+      if (ticked.has(key)) {
+        if (scan.pages[key]) Object.assign(scan.pages[key], { name: label, ...classifyRoute(label, key) });
+        for (const item of scan.queue) if (item.key === key) item.label = label;
+      }
+      delete names[key];
+    }
+    await saveScan(scan, names);
+    note = ticked.size ? `${plural(ticked.size, "name")} kept.` : "None kept. Those screens stay unnamed.";
   },
   async setup() {
     const file = makeSetup({ scan, days: Number(document.getElementById("days").value) });
@@ -190,9 +227,12 @@ const actions = {
   },
   async "forget-files"() { await remove(filesKey(scope.host)); },
   async forget() {
-    await remove(scanKey(scope.host), answersKey(scope.host), filesKey(scope.host), planKey(scope.host));
-    await chrome.permissions.remove({ origins: scope.origins }).catch(() => {});
+    await forgetScan(scope.host);
+    // This browser may still be counting its own person's use of the same app.
+    const log = await read(LOG);
+    if (stateOf(log) === "off" || !log.scope.origins.some((origin) => scope.origins.includes(origin))) await chrome.permissions.remove({ origins: scope.origins }).catch(() => {});
     scan = null;
+    names = {};
   },
   async "open-setup"() {
     const [text] = await pickFiles();
@@ -246,7 +286,7 @@ async function refresh() {
   await findApp();
   await draw();
 }
-chrome.storage.session.onChanged.addListener(refresh);
+chrome.storage.session.onChanged.addListener((changes) => { if ("target" in changes) refresh(); });
 chrome.tabs.onActivated.addListener(refresh);
 chrome.storage.local.onChanged.addListener((changes) => { if (LOG in changes && !live && !setup) draw(); });
 

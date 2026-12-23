@@ -27,6 +27,12 @@ from rules.matrix import decide
 
 VERSION = "0.13.0"
 ACTOR = "usage-audit-extension"
+# The extension offers three answers and stores no other words with them.
+ANSWERS = {
+    "critical": "Work stops without it.",
+    "important": "Work slows without it but does not stop.",
+    "none": "Nobody needs it.",
+}
 
 
 class ImportRefused(ValueError):
@@ -48,6 +54,26 @@ def check_features(features: Any) -> list[dict[str, Any]]:
         if verdict and decide(feature).verdict != verdict:
             raise ImportRefused(f"{name}: the rules do not give verdict {verdict!r}")
     return features
+
+
+def check_interviews(rows: Any, features: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Accept only the statements the extension itself writes, one for each answered feature."""
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise ImportRefused("interviews is not a list of answers")
+    by_id = {feature.get("id"): feature for feature in features}
+    for row in rows:
+        feature = by_id.get(row.get("feature_id"), {})
+        at = row.get("session", {}).get("collected_at") if isinstance(row.get("session"), dict) else None
+        if not isinstance(at, str) or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", at) or row != {
+            "schema_version": VERSION, "statement_id": f"st-{feature.get('id')}",
+            "session": {"session_id": "usage-audit", "channel": "live", "collected_at": at, "collected_by": "administrator"},
+            "respondent": {"respondent_id": "r-01", "role": "administrator", "user_group": "administrators"},
+            "consent": {"recorded": True, "scopes": ["teardown"]},
+            "topic": "keep", "text": ANSWERS.get(feature.get("criticality")), "verbatim": False, "sensitivity": "internal",
+            "feature_id": feature.get("id"), "linked_by": "analyst",
+        }:
+            raise ImportRefused(f"interviews: the answer for {row.get('feature_id')!r} does not match its feature")
+    return rows
 
 
 def run_files(audit: dict[str, Any]) -> dict[str, Any]:
@@ -101,7 +127,7 @@ def run_files(audit: dict[str, Any]) -> dict[str, Any]:
     }
     files = {"teardown.json": teardown, "autopilot.json": autopilot, "feature-inventory.json": features}
     if audit.get("interviews"):
-        files["interviews.jsonl"] = audit["interviews"]
+        files["interviews.jsonl"] = check_interviews(audit["interviews"], features)
     return files
 
 
@@ -126,8 +152,12 @@ def main() -> int:
         if not isinstance(audit, dict):
             raise ImportRefused("this is not a usage audit file")
         written = write_run(audit, Path(sys.argv[2]).expanduser())
-    except (OSError, KeyError, TypeError, json.JSONDecodeError, ImportRefused) as error:
+    except (ImportRefused, OSError) as error:
         print(f"not loaded: {error}", file=sys.stderr)
+        return 1
+    except (AttributeError, KeyError, TypeError, ValueError) as error:
+        # Not text, not JSON, or a part of it is missing or of the wrong shape.
+        print(f"not loaded: this file is damaged or was changed ({type(error).__name__}: {error})", file=sys.stderr)
         return 1
     for path in written:
         print(path)

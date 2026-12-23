@@ -7,7 +7,7 @@
   const BUTTON = "button,[role=button],[role=menuitem],[role=tab],input[type=submit],input[type=button],summary,a[href]";
   const RECORD = "tbody tr,[role=row],[role=gridcell],[role=option],[role=listitem]";
   let badge = null;
-  let lastUrl = "";
+  let lastSeen = "";
 
   async function send(message) {
     try { show(await chrome.runtime.sendMessage(message)); } catch { show("off"); }
@@ -16,8 +16,10 @@
   function opened() {
     if (!top || document.visibilityState !== "visible") return;
     const url = location.href;
-    if (url === lastUrl) return;
-    lastUrl = url;
+    // A tab left open counts once more on each new day it is looked at.
+    const seen = `${new Date().toDateString()} ${url}`;
+    if (seen === lastSeen) return;
+    lastSeen = seen;
     send({ type: "use", kind: "open", url });
   }
 
@@ -27,6 +29,7 @@
     if (path.includes(badge)) return;
     const button = path.find((node) => node.matches(BUTTON));
     if (!button) return;
+    opened();
     // A row or an option often carries a customer's name, so its words are never read.
     const record = path.some((node) => node.matches(RECORD));
     const label = record ? "" : (button.getAttribute("aria-label") || button.innerText || button.value || button.title || "").slice(0, 80);

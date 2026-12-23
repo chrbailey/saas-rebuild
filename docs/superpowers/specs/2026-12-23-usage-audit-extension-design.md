@@ -49,8 +49,13 @@ the paid review.
 **Safety during a scan.** The scan runs in its own tab, moves only by opening
 addresses, and never clicks. Addresses that look like log out, delete, export,
 send, and similar are listed, not opened. Chrome blocks PUT, PATCH, and DELETE
-requests from that tab for as long as the scan runs. Single records are never
-opened. The scan stops at a sign-in page, and after two refusals in a row.
+requests from that tab to the app for as long as the scan runs, and stops
+blocking them when the panel closes. Single records are never opened. The scan
+stops at a sign-in page, and after two refusals in a row.
+
+**Names.** A menu name with no word from the public list could be a person's or
+a customer's. It is shown to the admin and kept only if they say it is a
+feature. Unlisted words in saved addresses are replaced by a code.
 
 **Evidence.**
 
@@ -72,7 +77,8 @@ file carries a role and a random code, not a name, and recording ends by itself.
 **Replacement advice.** Rules map each used feature to a whole job and a
 target: keep a system of record, small app, automation, or Claude skill.
 Whether work would stop without a feature is a person's answer, taken in the
-report. Cancel candidates are modules with nothing used and nothing unchecked.
+report. Cancel candidates are modules where every screen is idle and the admin
+has answered that work would be fine without each one.
 
 **Claude.** Optional. It drafts the written plan from the aggregate only, after
 the exact text is shown. Copy-to-clipboard works without a key. A key, if

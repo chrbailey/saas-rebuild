@@ -4,6 +4,7 @@ import http from "node:http";
 
 const DAY = 86400000;
 const ago = (days) => new Date(Date.now() - days * DAY).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+const short = (days) => ago(days).replace(/, \d{4}$/, "");
 const CUSTOMERS = ["Zanzibar Holdings", "Quillfeather Ltd", "Okonkwo Partners", "Bramblewick Dairy"];
 const PEOPLE = ["Ottoline Vex", "Barnaby Quist", "Perpetua Lunt"];
 
@@ -17,6 +18,10 @@ export const TRUTH = {
   Tickets: "idle", "Knowledge base": "not-in-plan",
   Inventory: "used", Bills: "used", Projects: "unknown", Calendar: "unknown", Analytics: "unknown", Contacts: "unknown",
   Workflows: "used", Sequences: "idle", Reports: "unknown",
+  // Pages that are easy to misread: a full board with one empty column, a list
+  // with filters nobody labelled, one that never says how long it is, dates
+  // without a year, and rows that stay blank until the data arrives.
+  Deals: "unknown", Tasks: "unknown", Templates: "unknown", Returns: "used", Shipments: "used",
   Users: "settings", Billing: "settings", "Audit log": "settings", Home: "settings",
 };
 
@@ -26,11 +31,13 @@ const customer = (i) => `<a href="/customers/${CUSTOMERS[i % 4].toLowerCase().re
 const mail = (i) => `${PEOPLE[i % 3].split(" ")[0].toLowerCase()}@planted.test`;
 
 const NAV = [
-  ["Sales", [["/quotes", "Quotes"], ["/sales-orders", "Sales orders"], ["/invoices", "Invoices"], ["/payments", "Payments"], ["/contacts", "Contacts"]]],
+  ["Sales", [["/quotes", "Quotes"], ["/sales-orders", "Sales orders"], ["/invoices", "Invoices"], ["/payments", "Payments"], ["/contacts", "Contacts"], ["/deals", "Deals"]]],
   ["Marketing", [["/campaigns", "Campaigns"], ["/landing-pages", "Landing pages"]]],
   ["Service", [["/tickets", "Tickets"], ["/knowledge-base", "Knowledge base"]]],
-  ["Operations", [["/inventory", "Inventory"], ["/bills", "Bills"], ["/projects", "Projects"], ["/calendar", "Calendar"], ["/analytics", "Analytics"]]],
-  ["Automation", [["/workflows", "Workflows"], ["/sequences", "Sequences"], ["/reports", "Reports"]]],
+  ["Operations", [["/inventory", "Inventory"], ["/bills", "Bills"], ["/projects", "Projects"], ["/calendar", "Calendar"], ["/analytics", "Analytics"], ["/tasks", "Tasks"], ["/returns", "Returns"], ["/shipments", "Shipments"]]],
+  ["Automation", [["/workflows", "Workflows"], ["/sequences", "Sequences"], ["/reports", "Reports"], ["/templates", "Templates"]]],
+  ["Clients", CUSTOMERS.map((name) => [`/clients/${name.toLowerCase().replace(/ /g, "-")}`, name])],
+  ["Spaces", [["/spaces/kudos", "Kudos"], ["/spaces/ottoline-vex", "Ottoline Vex"]]],
   ["Settings", [["/settings/users", "Users"], ["/settings/billing", "Billing"], ["/settings/audit-log", "Audit log"], ["/logout", "Log out"]]],
 ];
 
@@ -60,11 +67,19 @@ const PAGES = {
   "/projects": () => shell("Projects", `<select aria-label="View"><option selected>My projects</option><option>All projects</option></select><p>No projects found</p>`),
   "/calendar": () => shell("Calendar", `<p>You do not have permission to view this page.</p>`),
   "/workflows": () => shell("Workflows", table(["Name", "Status", "Last run"], [["Overdue invoice reminder", "On", ago(1)], ["New order alert", "On", ago(2)], ["Welcome email", "On", ago(4)], ...rows(9, (i) => [`Draft ${i}`, "Off", "Never"])])),
-  "/sequences": () => shell("Sequences", table(["Name", "Steps", "Last run"], rows(4, (i) => [`Outreach ${i}`, "5", "Never"]))),
+  "/sequences": () => shell("Sequences", table(["Name", "Steps", "Last run"], rows(4, (i) => [`Outreach ${i}`, "5", "Never"]), "4 sequences")),
   "/reports": () => shell("Reports", `<ul><li>Sales by month</li></ul><button>Export CSV</button>`),
   "/settings/users": () => shell("Users", table(["Name", "Email", "Last login"], rows(10, (i) => [PEOPLE[i % 3], mail(i), i < 5 ? ago(i) : i < 7 ? ago(200) : "Never"]))),
   "/settings/billing": () => shell("Billing", `<p>4 of 10 seats used</p><p>Card ending 4417</p>`),
   "/settings/audit-log": () => shell("Audit log", table(["User", "Action", "Date"], rows(20, (i) => [PEOPLE[i % 3], "Signed in", ago(i)]))),
+  "/deals": () => shell("Deals", `<div class="board">${["New", "Won", "Lost"].map((stage, n) => `<section class="column"><h2>${stage}</h2>${n === 2 ? "<p>No deals yet</p>" : rows(4, (i) => `<div class="card"><b>${CUSTOMERS[i]}</b><span>Created ${ago(i + n)}</span></div>`).join("")}</section>`).join("")}</div>`),
+  "/tasks": () => shell("Tasks", `<div class="chips"><button class="chip">Last 30 days</button></div><p>No tasks found</p>`),
+  "/templates": () => shell("Templates", table(["Name", "Last used"], rows(25, (i) => [`Template ${i}`, "Never"]))),
+  "/returns": () => shell("Returns", table(["Return", "Customer", "Created"], rows(10, (i) => [`RT-${i}`, customer(i), short(i * 3)]), "1–10 of 57")),
+  "/shipments": () => shell("Shipments", `<table><thead><tr><th>Shipment</th><th>Created</th></tr></thead><tbody id="rows">${"<tr><td></td><td></td></tr>".repeat(5)}</tbody></table><p>No shipments yet</p>`,
+    `setTimeout(()=>{document.getElementById("rows").innerHTML=${JSON.stringify(rows(9, (i) => `<tr><td>SH-${i}</td><td>${ago(i)}</td></tr>`).join(""))};document.querySelector("main > p").textContent="9 shipments"},1200)`),
+  "/spaces/kudos": () => shell("Kudos", `<p>Say thanks to someone.</p>`),
+  "/spaces/ottoline-vex": () => shell("Ottoline Vex", `<p>Notes</p>`),
   "/pay-runs": () => shell("Pay runs", table(["Pay run", "Submitted"], rows(12, (i) => [`Run ${i}`, ago(i * 14)]), "1–12 of 70")),
   "/login": () => `<!doctype html><title>Sign in</title><form><input name="email"><input type="password"><button>Sign in</button></form>`,
 };
@@ -84,7 +99,7 @@ export async function startFixture() {
     if (pathname === "/analytics") return go("/logout");
     const page = PAGES[pathname + search] || PAGES[pathname];
     if (page) return html(200, page());
-    if (/^\/(customers|invoices|sales-orders|tickets)\/[\w-]+$/.test(pathname)) return html(200, shell("Zanzibar Holdings", `<form><input id="notes"><button type="button">Save</button></form>`));
+    if (/^\/(customers|clients|invoices|sales-orders|tickets)\/[\w-]+$/.test(pathname)) return html(200, shell("Zanzibar Holdings", `<form><input id="notes"><button type="button">Save</button></form>`));
     return html(404, "Not found");
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));

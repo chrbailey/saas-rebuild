@@ -55,6 +55,11 @@ under undo unit unlink unlock unpaid unpublish unread unsubscribe up update upgr
 validation value variable variance vehicle vendor verify version video view visibility visible visit visitor void volume wage waitlist wallet warehouse
 warranty waste web webhook webinar website week weekly weight welcome widget win with withdraw work worker workflow workforce workload workorder
 workplace worksheet workspace write writeoff year yearly yes your zone
+abstract ads amazon asn autopay autoresponder battlecard blast bol candidate canvas carrier carton certification chargeback chatbot claim coaching cohort
+consolidation deferral ebay edi eligibility elimination encounter epic esignature facebook freight fx gong gradebook gst hedging here insight instagram intercompany ivr kb
+kitting leaderboard learner lesson linkedin lockbox macro mql newsletter okta omnichannel pallet paypal perk prepaid prescription putaway questionnaire quiz quizzes recipe
+recruit redline retro rota roster seat server softphone sql subledger teammate telephony tender tiktok transcript treasury twitter vendbill vendpymt voicemail wave woocommerce youtube zap
+custinvc customisation donation localization salesord
 accountant accounts admin apps backorder cadence chatflow checkin clause clinic closeout component cpq creative ctas custodian deals dialer dunning eform
 emailing endpoint escrow esign estimating feeds fieldset fixture formula fte gantt gl helpdesk hr hris iam import iot itinerary kpi lightning
 listing livechat mailchimp mrp nps nurture objects odata okr onsite ons ooo pager parking payer payslip permissions personas pos preferences pto
@@ -103,11 +108,34 @@ export function safeLabel(text) {
   return out.join(" ").replace(/^\p{L}/u, (c) => c.toUpperCase());
 }
 
-function safeSegment(segment) {
-  if (segment === "" || /^:(id|account|x)$/.test(segment)) return segment;
+function safeSegment(whole) {
+  if (whole === "" || /^:(id|account|x)$/.test(whole)) return whole;
+  const segment = whole.replace(/\.(php|aspx?|jspx?|do|html?|cfm|action)$/, "");
   if (/^\d-\d{1,9}$/.test(segment)) return segment; // HubSpot object types
   if (/^[a-z_]+\.nl$/.test(segment)) return segment; // NetSuite's own page files
-  return segment.split(/[-_.]/).every((part) => part === "" || knownWord(part)) ? segment : ":x";
+  return segment.split(/[-_.]/).every((part) => part === "" || knownWord(part)) ? whole : ":x";
+}
+
+// Stands in for text that could be a name. The same text always gives the same
+// code, so a screen can be recognised again without keeping its words.
+const isCode = (text) => /^~[0-9a-f]{8}$/.test(text);
+function code(text) {
+  if (isCode(text)) return text;
+  let hash = 2166136261;
+  for (const char of text) hash = Math.imul(hash ^ char.codePointAt(0), 16777619);
+  return "~" + (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+/** An address key from routeKey() with every unlisted word replaced by a code. */
+export function maskKey(key) {
+  const [route, query = ""] = String(key).split("?");
+  const path = route.split("#").map((half) => half.split("/").map((s) => (safeSegment(s) === ":x" ? code(s) : s)).join("/")).join("#");
+  const kept = query.split("&").filter(Boolean).map((pair) => {
+    if (pair === ":id") return pair;
+    const [name, value = ""] = pair.split("=");
+    return `${name}=${/^\d{1,12}$/.test(value) || value.split(/[-_]/).every(knownWord) ? value : code(value)}`;
+  });
+  return path + (kept.length ? "?" + kept.join("&") : "");
 }
 
 /** Keep only listed words in an address key from routeKey(). */

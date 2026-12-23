@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
 import { addEvent, makeSetup, makeUsageFile, mergeUsage, readSetup, readUsageFile, startLog } from "../../extension/lib/recording.js";
+import { screenKey } from "../../extension/lib/routes.js";
 import { page, scanOf } from "./helpers.mjs";
 
 const NOW = "2026-12-01T09:00:00Z";
-const scan = scanOf([page("Lease abstracts", "/abstracts"), page("Orders", "/orders")]);
+const ABSTRACTS = screenKey("https://app.example.com/abstracts");
+const scan = scanOf([page("Lease abstracts", ABSTRACTS), page("Orders", "/orders")]);
 const setup = () => readSetup(JSON.stringify(makeSetup({ scan, days: 21, now: NOW })), NOW);
 const at = (day) => new Date(`2026-12-${day}T12:00:00Z`);
 
@@ -12,7 +16,7 @@ test("the setup file tells staff what is counted, for one app, until a date", ()
   const file = makeSetup({ scan, days: 21, now: NOW });
   assert.equal(file.app.host, "app.example.com");
   assert.equal(file.until, "2026-12-22");
-  assert.deepEqual(file.screens, ["/abstracts", "/orders"]);
+  assert.deepEqual(file.screens, [ABSTRACTS, "/orders"]);
   assert.throws(() => readSetup("{}", NOW), /not a setup file/i);
   assert.throws(() => readSetup("nope", NOW), /not a setup file/i);
   assert.throws(() => readSetup(JSON.stringify(file), "2027-01-15T00:00:00Z"), /ended/i);
@@ -29,7 +33,7 @@ test("only listed words, counts, and days are kept", () => {
   addEvent(log, { kind: "press", url: "https://app.example.com/orders", label: "Zanzibar Holdings", at: at("03") });
   addEvent(log, { kind: "open", url: "https://other.test/orders", at: at("03") });
   addEvent(log, { kind: "open", url: "https://app.example.com/account/login?next=/orders", at: at("03") });
-  assert.deepEqual(Object.keys(log.screens).sort(), ["/abstracts", "/customers/:id", "/orders", "/orders/:id"]);
+  assert.deepEqual(Object.keys(log.screens).sort(), [ABSTRACTS, "/customers/:id", "/orders", "/orders/:id"]);
   assert.deepEqual(log.screens["/orders"].actions, { "Email …": 1, "Other button": 1 });
   assert.doesNotMatch(JSON.stringify(log), /zanzibar|jane|smith|991/i);
 });
@@ -75,4 +79,39 @@ test("an evening in California is counted on that evening's date", () => {
   } finally {
     if (before === undefined) delete process.env.TZ; else process.env.TZ = before;
   }
+});
+
+test("a setup file and a count hold no name from an address", () => {
+  const odd = scanOf([page("Unnamed screen", screenKey("https://app.example.com/projects/zanzibar-holdings"))], { params: { "/list.nl": ["kind"] } });
+  const text = JSON.stringify(makeSetup({ scan: odd, days: 21, now: NOW }));
+  assert.doesNotMatch(text, /zanzibar/i);
+  const log = startLog(readSetup(text, NOW), { role: "Finance", code: "abcd2345", now: NOW });
+  addEvent(log, { kind: "open", url: "https://app.example.com/projects/zanzibar-holdings", at: at("02") });
+  addEvent(log, { kind: "open", url: "https://app.example.com/list.nl?kind=orders", at: at("02") });
+  assert.deepEqual(Object.keys(log.screens), [Object.keys(odd.pages)[0], "/list.nl?kind=orders"]);
+  assert.equal(readUsageFile(JSON.stringify(makeUsageFile(log, NOW)), odd).screens[Object.keys(odd.pages)[0]].opens, 1);
+});
+
+test("a tab left open for days counts once on each day it is used", () => {
+  const sent = [];
+  const listeners = {};
+  let now = Date.parse("2026-12-01T10:00:00");
+  class Element { matches(what) { return what.startsWith("button"); } getAttribute() { return ""; } innerText = "Save"; }
+  const window = {};
+  window.top = window;
+  const listen = (type, run) => { (listeners[type] ||= []).push(run); };
+  vm.runInNewContext(readFileSync(new URL("../../extension/content/recorder.js", import.meta.url), "utf8"), {
+    window, Element, location: { href: "https://app.example.com/dashboards" }, setTimeout,
+    document: { visibilityState: "visible", readyState: "complete", addEventListener: listen }, addEventListener: listen,
+    Date: class extends Date { constructor() { super(now); } },
+    chrome: { runtime: { sendMessage: async (message) => { sent.push(message.kind || message.type); return "off"; }, onMessage: { addListener() {} } }, storage: { onChanged: { addListener() {} } } },
+  });
+  const seen = (type) => { sent.length = 0; for (const run of listeners[type]) run({ isTrusted: true, composedPath: () => [new Element()] }); return [...sent]; };
+  seen("visibilitychange");
+  assert.deepEqual(seen("visibilitychange"), [], "the same day counts once");
+  now += 864e5;
+  assert.deepEqual(seen("visibilitychange"), ["open"]);
+  now += 864e5;
+  assert.deepEqual(seen("click"), ["open", "press"], "a tab that stayed in view all night");
+  assert.deepEqual(seen("click"), ["press"]);
 });

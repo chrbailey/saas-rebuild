@@ -93,7 +93,10 @@ export function buildJobs(rows) {
   }).sort((a, b) => (a.id === "other-work") - (b.id === "other-work") || b.steps.length - a.steps.length);
 }
 
-/** Things to stop paying for: whole modules with nothing used and nothing unchecked, and empty seats. */
+/**
+ * Things to stop paying for: whole modules that are idle and that a person said
+ * nobody needs, and empty seats. `confirm` holds idle modules still to be answered.
+ */
 export function cancelCandidates(rows, seats) {
   const groups = new Map();
   for (const row of rows) {
@@ -101,12 +104,14 @@ export function cancelCandidates(rows, seats) {
     if (!groups.has(row.group)) groups.set(row.group, []);
     groups.get(row.group).push(row);
   }
-  const out = [];
+  const cancel = [];
+  const confirm = [];
   for (const [group, members] of groups) {
-    if (members.length < 2 || !members.every((r) => r.bucket === "idle" && r.answer !== "stops")) continue;
-    out.push({ what: group, basis: `Every screen in this part is idle: ${listing(members.map((r) => r.name))}.` });
+    if (members.length < 2 || !members.every((r) => r.bucket === "idle" && (r.answer || "fine") === "fine")) continue;
+    if (members.every((r) => r.answer)) cancel.push({ what: group, basis: `Every screen in this part is idle, and you said nobody needs them: ${listing(members.map((r) => r.name))}.` });
+    else confirm.push(group);
   }
   const spare = Math.max(0, ...seats.map((s) => s.total - s.used));
-  if (spare > 0) out.push({ what: `${spare} unused seat${spare === 1 ? "" : "s"}`, basis: "The billing page shows more seats paid for than assigned." });
-  return out;
+  if (spare > 0) cancel.push({ what: `${spare} unused seat${spare === 1 ? "" : "s"}`, basis: "The billing page shows more seats paid for than assigned." });
+  return { cancel, confirm };
 }

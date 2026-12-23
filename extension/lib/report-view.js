@@ -2,6 +2,7 @@
 // Every value goes through esc(); page text is never trusted as markup.
 import { TARGETS } from "./jobs.js";
 import { ANSWERS } from "./evidence.js";
+import { NO_NAME } from "./classify.js";
 
 export const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const day = (iso) => new Date(iso.length === 10 ? iso + "T00:00:00Z" : iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", ...(iso.length === 10 ? { timeZone: "UTC" } : {}) });
@@ -15,6 +16,9 @@ export const STATUS = {
   "signed-out": ["The app asked you to sign in. Sign in, then continue.", true],
   "left-the-app": ["The app sent two pages in a row to another site, most likely to sign in. Sign in, then continue.", true],
   refused: ["The app refused two pages in a row, so the scan stopped. Wait a few minutes, then continue.", true],
+  challenged: ["The app asked to check that you are a person. Do the check in the scan tab, then continue.", true],
+  "too-fast": ["The app said the scan is opening pages too fast, so it stopped. Wait a few minutes, then continue.", true],
+  "no-menu": ["The first page showed no menu links, so nothing else was opened. Go to a page of the app where you can see the menu, then continue.", true],
   "not-loading": ["Three pages in a row did not load. Check your connection, then continue.", true],
   "tab-closed": ["The scan tab was closed.", true],
   running: ["The scan was interrupted.", true],
@@ -60,8 +64,14 @@ function limits(audit, scan, usage) {
   const reasons = Object.entries(scan.skipped).filter(([reason, items]) => SKIPPED[reason] && items.length).map(([reason, items]) => plural(items.length, ...SKIPPED[reason]));
   if (scan.status !== "done") out.push(`The scan did not finish: ${STATUS[scan.status]?.[0] || scan.status}`);
   if (scan.unopened.length) out.push(`Some menus open only with a click, so the scan did not open them: ${scan.unopened.slice(0, 12).join(", ")}. Open one yourself, then use “Add the page I'm on”.`);
-  if (scan.notOpened) out.push(`${plural(scan.notOpened, "more link")} on crowded pages ${scan.notOpened === 1 ? "was" : "were"} not opened.`);
+  if (scan.notOpened) out.push(`${plural(scan.notOpened, "more link")} ${scan.notOpened === 1 ? "was" : "were"} not opened, most of them on crowded pages.`);
+  if (scan.recordLinks) out.push(`${plural(scan.recordLinks, "link")} to single records, such as one customer, ${scan.recordLinks === 1 ? "was" : "were"} not opened.`);
+  const unnamed = audit.rows.filter((r) => r.name === NO_NAME).length;
+  if (unnamed) out.push(`${plural(unnamed, "screen")} ${unnamed === 1 ? "has" : "have"} no name here, because the menu name could be a person's or a customer's. You can name ${unnamed === 1 ? "it" : "them"} in the side panel.`);
   if (reasons.length) out.push(`Left closed on purpose: ${reasons.join(", ")}.`);
+  // A real feature can have a name like "Refund requests", so the admin gets to see them.
+  const acted = [...new Set((scan.skipped["changes-data"] || []).map((item) => item.label))].filter((label) => label && !label.includes("…"));
+  if (acted.length) out.push(`These links sound as if opening them would change something, so the scan did not: ${acted.slice(0, 12).join(", ")}${acted.length > 12 ? ` and ${acted.length - 12} more` : ""}. If one is a normal screen, open it yourself and use “Add the page I'm on”.`);
   if (!scan.since) out.push("Nobody confirmed that the company has used the app for over a year, so an empty list is “not yet known” and never “never used”.");
   out.push(usage ? `The counts cover ${plural(usage.people, "person", "people")} from ${day(usage.from)} to ${day(usage.to)}. Work done by others, or at other times of year, is missing.` : "Nobody's daily use was counted. Lists and dates show what was done, not who does it or how.");
   out.push("The scan saw what the signed-in account can see. Work done through an API or another system does not show here.");
@@ -77,7 +87,8 @@ export function renderReport({ audit, scan, usage = null, plan = null, offer = n
   const people = audit.people;
   const save = [
     ...audit.cancel.map((c) => `<li><b>${esc(c.what)}</b>. ${esc(c.basis)}</li>`),
-    ...(people && people.never + people.stale > 0 ? [`<li><b>${plural(people.never + people.stale, "sign-in")} to review</b>. Of ${plural(people.total, "user")}, ${people.never} never signed in and ${people.stale} ${people.stale === 1 ? "has" : "have"} not signed in for 90 days.</li>`] : []),
+    ...(people && people.never + people.stale > 0 ? [`<li><b>${plural(people.never + people.stale, "sign-in")} to review</b>. Of ${people.read < people.total ? `the ${plural(people.read, "user")} on the page that was read (${people.total.toLocaleString("en-US")} in all)` : plural(people.total, "user")}, ${people.never} never signed in and ${people.stale} ${people.stale === 1 ? "has" : "have"} not signed in for 90 days.</li>`] : []),
+    ...audit.confirm.map((group) => `<li><b>${esc(group)}, if you agree</b>. Every screen in it is idle. Answer for each one below, and it is listed here for good when nobody needs any of them.</li>`),
   ];
   return `<header><h1>${esc(scan.scope.label)}: what is used, and what could replace it</h1>
     <p class="sub">Scanned ${day(scan.startedAt)}, ${plural(scan.opened, "page")} opened${usage ? `. ${plural(usage.people, "person", "people")} counted, ${day(usage.from)} to ${day(usage.to)}` : ""}.</p>${stopped}</header>

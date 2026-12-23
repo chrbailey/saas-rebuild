@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { accountIds, inScope, isRecordRoute, linkRisk, routeKey, scopeFor } from "../../extension/lib/routes.js";
+import { accountIds, inScope, isRecordRoute, learnParams, linkRisk, routeKey, scopeFor, screenKey } from "../../extension/lib/routes.js";
 
 test("a page keeps one address key however it is reached", () => {
   const same = [
@@ -56,13 +56,47 @@ test("addresses that act when opened are never opened", () => {
     "/integrations/slack/disconnect": "changes-data", "/bills/approve-all": "changes-data", "/jobs/run": "changes-data", "/payroll/run-now": "changes-data", "/orders?do=close": "changes-data", "/users/deleteUser.php": "changes-data",
     "/invoices/new": "opens-a-form", "/contacts/create": "opens-a-form", "/contacts/import": "opens-a-form",
     "/reports/export": "download", "/files/price-list.pdf": "download", "/invoices?format=csv": "download",
+    "/index.php?module=Users&action=Logout": "sign-out", "/?logout=1": "sign-out", "/do/userLogout": "sign-out", "/#logout": "sign-out",
+    "/invoices/bulk-delete": "changes-data", "/invoices/mass_delete": "changes-data", "/x?operation=delete": "changes-data", "/trash/empty-trash": "changes-data",
+    "/notifications/mark_all_as_read": "changes-data", "/invoices/email-all": "changes-data", "/billing/downgrade": "changes-data", "/users/bulkDeactivate": "changes-data",
+    "/x?cmd=remove_user&id=1": "changes-data", "/x?delete=17": "changes-data",
+    "/payroll/run-payroll": "changes-data", "/account/close-account": "changes-data", "/books/close-period": "changes-data", "/books/closeYear": "changes-data",
+    "/issue/vote?atl_token=x&vote=1": "changes-data", "/posts?_wpnonce=ab12": "changes-data", "/x?authenticity_token=q": "changes-data", "/jobs?runnow=T": "changes-data",
+    "/notifications/read-all": "changes-data", "/lang/set/de": "changes-data", "/set-locale?locale=de": "changes-data", "/settings/theme?set=dark": "changes-data", "/jobs/start-import": "changes-data",
+    "/clear-cache": "changes-data", "/rebuild-index": "changes-data", "/tour/dismiss": "changes-data", "/backup/now": "changes-data",
+    "/leave-account": "sign-out", "/masquerade/5": "sign-out", "/login-as/5": "sign-out", "/admin/sudo/5": "sign-out", "/switch-workspace/4": "sign-out", "/#invoices/delete/5": "changes-data",
     "/pricing": "not-in-plan", "/upgrade/pro": "not-in-plan", "/help/articles": "help",
   };
   for (const [path, reason] of Object.entries(risky)) assert.equal(linkRisk({ href: "https://app.example.com" + path, text: "x" }), reason, path);
   assert.equal(linkRisk({ href: "https://app.example.com/a", text: "Log out" }), "sign-out");
   assert.equal(linkRisk({ href: "https://app.example.com/a", text: "Delete account" }), "changes-data");
+  for (const text of ["Log me out", "Sign Out", "Exit", "Quit", "Leave workspace", "Log in as this user"]) assert.equal(linkRisk({ href: "https://app.example.com/a", text }), "sign-out", text);
+  for (const text of ["Email all customers", "Mark all as read", "Empty trash", "Downgrade", "Buy more", "Purchase now", "Close account", "Close period", "Clear cache", "Back up now", "Run payment batch", "Sync to Bank", "Save and Execute", "Re-index", "Connect"]) assert.equal(linkRisk({ href: "https://app.example.com/a", text }), "changes-data", text);
   assert.equal(linkRisk({ href: "https://help.example.com/a", text: "Guide" }), "help");
+  assert.equal(linkRisk({ href: "https://app.example.com/docs/api", text: "API docs" }), "help");
   assert.equal(linkRisk({ href: "javascript:void(0)", text: "Menu" }), "not-a-page");
-  for (const path of ["/payments", "/subscriptions", "/email/sent", "/approvals", "/exports-report-list", "/workflows/runs", "/settings/users", "/app/accounting/transactions/vendpymt.nl", "/newsletters", "/news", "/helpdesk/tickets", "/cancellations", "/sendouts", "/pay-runs", "/close-tasks", "/process-map"])
+  for (const path of ["/payments", "/subscriptions", "/email/sent", "/approvals", "/exports-report-list", "/workflows/runs", "/settings/users", "/app/accounting/transactions/vendpymt.nl", "/newsletters", "/news", "/helpdesk/tickets", "/cancellations", "/sendouts", "/pay-runs", "/close-tasks", "/process-map", "/deleted-items", "/view-all", "/all-invoices", "/batch-payments", "/trial-balance", "/reports/trial-balance", "/blog-outreach", "/invoices?view=all", "/orders?delete=0"])
     assert.equal(linkRisk({ href: "https://app.example.com" + path, text: "Pay Bills" }), null, path);
+});
+
+test("real menu entries are not mistaken for buttons", () => {
+  for (const [path, text] of [["/po", "Purchase orders"], ["/docs/contracts", "Contracts"], ["/docs", "Documents"], ["/removals", "Removals"], ["/buyers", "Buyers"], ["/leave", "Leave"], ["/leave/requests", "Leave requests"], ["/exit-interviews", "Exit interviews"], ["/backups", "Backups"], ["/#overview", "Overview"], ["/closing", "Closing"], ["/run-history", "Run history"], ["/set-up", "Set up"], ["/settings", "Settings"], ["/integrations", "Connected apps"], ["/runs", "Runs"], ["/start-page", "Start page"]])
+    assert.equal(linkRisk({ href: "https://app.example.com" + path, text }), null, text);
+});
+
+test("a kept address holds no unlisted word", () => {
+  const key = (path, more) => screenKey("https://app.example.com" + path, more);
+  assert.equal(key("/invoices/overdue"), "/invoices/overdue");
+  assert.match(key("/projects/zanzibar-holdings"), /^\/projects\/~[0-9a-f]{8}$/);
+  assert.notEqual(key("/projects/zanzibar-holdings"), key("/projects/quillfeather"));
+  assert.doesNotMatch(key("/reports?view=ottoline-vex"), /ottoline/);
+  assert.equal(key("/admin.php"), "/admin.php");
+});
+
+test("a parameter that tells two menu entries apart is kept; paging, filters, and tokens are not", () => {
+  const nav = (...items) => items.map(([path, text]) => ({ href: "https://app.example.com" + path, text, area: "nav" }));
+  const params = learnParams(nav(["/list?kind=a&whence=1&token=x", "Bills"], ["/list?kind=b&whence=2&token=y", "Orders"], ["/t?status=open", "Open"], ["/t?status=closed", "Closed"], ["/p?page=1", "1"], ["/p?page=2", "Next"]), new Set());
+  assert.deepEqual(params, { "/list": ["kind"] });
+  assert.notEqual(screenKey("https://app.example.com/list?kind=a", { params }), screenKey("https://app.example.com/list?kind=b", { params }));
+  assert.equal(screenKey("https://app.example.com/list?kind=a&page=4", { params }), screenKey("https://app.example.com/list?kind=a", { params }));
 });

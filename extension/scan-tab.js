@@ -1,5 +1,5 @@
 // Opens and reads pages for the scan, in one tab of its own, with changes blocked.
-import { extractPage, mergeFrames } from "./lib/extract.js";
+import { extractPage, mergeFrames, readCarefully } from "./lib/extract.js";
 import { inScope } from "./lib/routes.js";
 
 const RULES = [7101, 7102];
@@ -8,10 +8,10 @@ const page = (url) => url.split("#")[0];
 
 export const clearRules = () => chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: RULES });
 
-export async function readTab(tabId, scope) {
+export const readTab = (tabId, scope) => readCarefully(async () => {
   const frames = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: extractPage, args: [{ now: Date.now(), locale: navigator.language }] });
   return mergeFrames(frames.map((frame) => frame.result), (url) => inScope(url, scope));
-}
+});
 
 export async function openScanTab(scope, { patienceMs = 20000, tabId = null } = {}) {
   // After a sign-in, go on in the tab where the person signed in.
@@ -23,7 +23,7 @@ export async function openScanTab(scope, { patienceMs = 20000, tabId = null } = 
       addRules: [
         { id: RULES[0], action: { type: "block" }, condition: { tabIds: [tab.id], requestMethods: ["put", "patch", "delete"] } },
         // A page that redirects to sign-out would end the admin's session.
-        { id: RULES[1], action: { type: "block" }, condition: { tabIds: [tab.id], regexFilter: "[/_.-](log|sign)[-_]?(out|off)([/?#.]|$)", isUrlFilterCaseSensitive: false, resourceTypes: ["main_frame", "sub_frame"] } },
+        { id: RULES[1], action: { type: "block" }, condition: { tabIds: [tab.id], regexFilter: "[/_.?&=-](user)?(log|sign)[-_]?(out|off)([/?#&=.]|$)", isUrlFilterCaseSensitive: false, resourceTypes: ["main_frame", "sub_frame"] } },
       ],
     });
   } catch (error) {

@@ -2,6 +2,7 @@
 import { addEvent, localDay } from "./lib/recording.js";
 import { attach, detach, stateOf } from "./counting.js";
 import { LOG, read, remove, write } from "./store.js";
+import { clearRules } from "./scan-tab.js";
 
 chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
 
@@ -9,6 +10,15 @@ chrome.action.onClicked.addListener((tab) => {
   // open() must run inside the click, before anything is awaited.
   chrome.sidePanel.open({ windowId: tab.windowId });
   chrome.storage.session.set({ target: { url: tab.url || "", at: Date.now() } });
+});
+
+// The panel holds a line open while it scans. If it closes before it says "done",
+// the scan tab must stop blocking the person's own edits.
+chrome.runtime.onConnect.addListener((line) => {
+  if (line.name !== "scan") return;
+  let done = false;
+  line.onMessage.addListener((message) => { done = message === "done"; });
+  line.onDisconnect.addListener(() => { if (!done) clearRules(); });
 });
 
 // Every change to the counts happens here, one at a time, so none is lost.

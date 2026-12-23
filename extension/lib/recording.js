@@ -1,6 +1,6 @@
 // Counting real use, with consent: the admin's setup file, what one person's
 // browser keeps, the file they send back, and the merge.
-import { inScope, isSignIn, routeKey, scopeFor } from "./routes.js";
+import { inScope, isSignIn, screenKey, scopeFor } from "./routes.js";
 import { safeLabel, safePath } from "./words.js";
 
 export const ROLES = ["Sales", "Marketing", "Finance", "Operations", "Service", "People", "Management", "Admin", "Other"];
@@ -30,7 +30,7 @@ export function makeSetup({ scan, days = 30, now = new Date().toISOString() }) {
     type: "saas-rebuild/usage-setup", version: 1,
     app: { label: scan.scope.label, host: scan.scope.host, local: scan.scope.protocol === "http:" },
     from: localDay(now), until: addDays(localDay(now), Math.min(Math.max(1, days), MAX_DAYS)),
-    accounts: scan.accounts, screens: [...new Set(screens)].slice(0, 500),
+    accounts: scan.accounts, params: scan.params || {}, screens: [...new Set(screens)].slice(0, 500),
   };
 }
 
@@ -48,6 +48,8 @@ export function readSetup(text, now = new Date().toISOString(), domainOf = () =>
   return {
     scope, until: file.until,
     accounts: strings(file.accounts, (s) => /^[\w-]{2,80}$/.test(s)),
+    params: Object.fromEntries(Object.entries(file.params && typeof file.params === "object" ? file.params : {}).filter(([path]) => path.startsWith("/") && path.length < 200).slice(0, 200)
+      .map(([path, names]) => [path, strings(names, (s) => /^[a-z][\w.-]{0,39}$/.test(s))])),
     screens: strings(file.screens, (s) => s.startsWith("/")),
   };
 }
@@ -62,7 +64,7 @@ export function addEvent(log, { kind, url, label = "", at = new Date() }) {
   const day = localDay(at);
   if (day > log.until) return "ended";
   if (log.paused || !inScope(url, log.scope)) return "ignored";
-  const exact = routeKey(url, new Set(log.accounts));
+  const exact = screenKey(url, log);
   if (isSignIn(exact)) return "ignored";
   // Screens on the admin's list keep their address; any other keeps listed words only.
   const key = log.listed.includes(exact) ? exact : safePath(exact);
