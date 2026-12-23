@@ -1,0 +1,113 @@
+// From used features to whole jobs, each with one end-to-end target.
+// Fixed rules, so the same evidence always gives the same advice.
+
+const has = (words) => new RegExp(`\\b(${words})\\b`, "i");
+
+// Order matters: the first job whose words fit takes the feature. Inside a job,
+// `flow` puts the steps in the order the work happens.
+const JOBS = [
+  { id: "people-and-access", name: "People and access", match: has("roles?|permissions?|user management"), flow: [] },
+  { id: "hire-to-pay", name: "Hire to pay", match: has("employees?|payroll|pay ?runs?|timesheets?|time off|leave|applicants?|candidates?|recruit\\w*|onboarding|benefits|attendance|shifts?|payslips?"),
+    flow: ["applicant|candidate|recruit", "onboarding", "employee", "shift|attendance|timesheet|leave|time off", "payroll|pay ?run|payslip"] },
+  { id: "purchase-to-payment", name: "Purchase to payment", match: has("vendors?|suppliers?|purchase|purchasing|bills?|expenses?|requisitions?|reimbursements?|vendpymt|vendbill"),
+    flow: ["vendor|supplier", "requisition", "purchase", "bill", "expense|reimbursement", "pay"] },
+  { id: "lease-to-renewal", name: "Lease to renewal", match: has("leases?|lease abstracts?|tenants?|rentals?|rent roll|properties|units"), flow: ["propert|unit", "tenant", "lease", "rent"] },
+  { id: "quote-to-payment", name: "Quote to payment", match: has("quotes?|quotations?|estimates?|proposals?|sales orders?|orders?|invoic\\w*|payments?|refunds?|credit (notes?|memos?)|subscriptions?|billing schedules?|dunning|contracts?|agreements?|custinvc|salesord"),
+    flow: ["quote|quotation|estimate|proposal", "contract|agreement", "order|salesord", "invoice|custinvc|billing|overdue|dunning|reminder", "refund|credit", "payment"] },
+  { id: "close-the-books", name: "Close the books", match: has("journals?|journal entries|ledger|accounts chart|chart of accounts|bank\\w*|reconcil\\w*|budgets?|tax\\w*|deposits?|depreciation|fixed assets?|financial\\w*|trial balance|1099"),
+    flow: ["chart|ledger", "bank|deposit", "journal", "asset|depreciation", "reconcil", "tax|1099", "budget|financial"] },
+  { id: "stock-to-delivery", name: "Stock to delivery", match: has("inventory|stock\\w*|items?|products?|warehouses?|shipments?|shipping|deliver\\w*|receiving|returns|transfers?|picking|packing|fulfil\\w*|lots?|serial"),
+    flow: ["item|product", "receiv", "inventory|stock|lot|warehouse|transfer", "pick|pack|fulfil", "ship|deliver", "return"] },
+  { id: "request-to-resolved", name: "Service request to resolved", match: has("tickets?|cases?|help ?desk|support|incidents?|requests?|knowledge|live ?chat|chats?|conversations?|inbox|sla|feedback|surveys?|satisfaction"),
+    flow: ["inbox|chat|conversation|request", "ticket|case|incident|desk|support", "knowledge", "sla", "feedback|survey|satisfaction"] },
+  { id: "attract-to-lead", name: "Attract to lead", match: has("campaigns?|marketing|landing|forms?|social|ads|newsletters?|segments?|audiences?|email blasts?|webinars?|seo|blog|website|lists?"),
+    flow: ["segment|audience|list", "campaign|marketing|email|newsletter", "social|ads|seo|blog", "landing|website|webinar", "form"] },
+  { id: "lead-to-deal", name: "Lead to signed deal", match: has("leads?|prospects?|contacts?|companies|customers?|clients?|accounts|deals?|opportunit\\w*|pipelines?|calls?|meetings?|appointments?|bookings?|sequences?|forecasts?|playbooks?"),
+    flow: ["lead|prospect", "contact|compan|customer|client|account", "call|meeting|appointment|booking|sequence", "deal|opportunit|pipeline|playbook", "forecast"] },
+  { id: "plan-to-done", name: "Plan to done", match: has("projects?|tasks?|issues?|milestones?|boards?|sprints?|work ?orders?|jobs?|inspections?|visits?|schedules?|calendar|resources?|time (entries|tracking)|roadmaps?"),
+    flow: ["project|roadmap", "schedule|calendar|resource", "task|issue|board|sprint|milestone|order|job|visit", "time", "inspection"] },
+  { id: "write-to-approved", name: "Write to approved", match: has("documents?|files?|approvals?|signatures?|e-?sign\\w*|templates?|notes?|wiki|pages?"), flow: ["template", "document|file|note|wiki|page", "approval", "sign"] },
+  { id: "see-how-we-are-doing", name: "See how we are doing", match: has("reports?|reporting|dashboards?|analytics|insights?|scorecards?|kpis?|goals?|statistics|leaderboards?"), flow: ["dashboard|kpi|goal|scorecard", "report|analytics|insight"] },
+];
+const OTHER = { id: "other-work", name: "Other work", flow: [] };
+
+// Moving money, filing tax, paying staff, and signing need a provider that carries the duty.
+const SPECIALIST = has("payments?|payroll|pay ?runs?|payslips?|tax\\w*|1099|bank\\w*|deposits?|refunds?|signatures?|e-?sign\\w*|journals?|journal entries|ledger|reconcil\\w*|vendpymt");
+const AUTOMATION = has("workflows?|automations?|reminders?|sequences?|recurring|sync|triggers?|scheduled|alerts?|approvals?|assignment rules?|macros?|flows");
+const SKILL = has("reports?|reporting|dashboards?|analytics|insights?|templates?|snippets?|knowledge|proposals?|newsletters?|blog|notes?|forecasts?|scorecards?|surveys?|feedback|abstracts?|playbooks?");
+
+export function targetFor(row) {
+  const text = row.name;
+  if (row.feature.kind === "automation" || (AUTOMATION.test(text) && !/^approvals?$/i.test(text))) return "automation";
+  if (SPECIALIST.test(text)) return "specialist";
+  if (row.feature.kind === "report" || SKILL.test(text)) return "skill";
+  return "app";
+}
+
+export const TARGETS = {
+  app: "Small app", automation: "Automation", skill: "Claude skill", specialist: "Specialist provider",
+};
+
+const words = (key) => key.replace(/[^a-zA-Z]+/g, " ");
+function jobFor(row) {
+  return JOBS.find((job) => job.match.test(row.name)) || JOBS.find((job) => job.match.test(row.group || "")) || JOBS.find((job) => job.match.test(words(row.key))) || OTHER;
+}
+
+function listing(names) {
+  const lower = names.map((n) => (/^[A-Z][a-z]/.test(n) ? n.charAt(0).toLowerCase() + n.slice(1) : n));
+  return lower.length < 2 ? lower[0] || "" : `${lower.slice(0, -1).join(", ")} and ${lower.at(-1)}`;
+}
+const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
+function recommend(steps) {
+  const by = (target) => steps.filter((s) => s.target === target).map((s) => s.name);
+  const parts = [];
+  if (by("app").length) parts.push(`One small app for ${listing(by("app"))}, on one shared database.`);
+  if (by("automation").length) parts.push(`${capital(listing(by("automation")))} ${by("automation").length > 1 ? "become automations" : "becomes an automation"} that ${by("automation").length > 1 ? "run" : "runs"} without a screen.`);
+  if (by("skill").length) parts.push(`A Claude skill for ${listing(by("skill"))}, working from the same data.`);
+  if (by("specialist").length) parts.push(`Keep a specialist provider for ${listing(by("specialist"))} and connect it.`);
+  return parts.join(" ");
+}
+
+/** Used features as jobs, start to finish, with what still blocks each one. */
+export function buildJobs(rows) {
+  const jobs = new Map();
+  for (const row of rows) {
+    if (!["used", "idle", "unknown"].includes(row.bucket)) continue;
+    const job = jobFor(row);
+    if (!jobs.has(job.id)) jobs.set(job.id, { id: job.id, name: job.name, flow: job.flow, used: [], idle: [], unknown: [] });
+    jobs.get(job.id)[row.bucket].push(row);
+  }
+  const place = (job, row) => {
+    const at = job.flow.findIndex((stage) => new RegExp(`(${stage})`, "i").test(row.name));
+    return at < 0 ? job.flow.length : at;
+  };
+  return [...jobs.values()].filter((job) => job.used.length).map((job) => {
+    const steps = job.used.map((row) => ({ key: row.key, name: row.name, usage: row.feature.usage, target: targetFor(row), answer: row.answer, at: place(job, row) }))
+      .sort((a, b) => a.at - b.at).map(({ at, ...step }) => step);
+    const unanswered = steps.filter((s) => !s.answer).length;
+    return {
+      id: job.id, name: job.name, steps, recommendation: recommend(steps),
+      leaveOut: job.idle.map((r) => r.name), check: job.unknown.map((r) => r.name),
+      unanswered, ready: unanswered === 0 && job.unknown.length === 0,
+    };
+  }).sort((a, b) => (a.id === "other-work") - (b.id === "other-work") || b.steps.length - a.steps.length);
+}
+
+/** Things to stop paying for: whole modules with nothing used and nothing unchecked, and empty seats. */
+export function cancelCandidates(rows, seats) {
+  const groups = new Map();
+  for (const row of rows) {
+    if (!row.group || !["used", "idle", "unknown"].includes(row.bucket)) continue;
+    if (!groups.has(row.group)) groups.set(row.group, []);
+    groups.get(row.group).push(row);
+  }
+  const out = [];
+  for (const [group, members] of groups) {
+    if (members.length < 2 || !members.every((r) => r.bucket === "idle" && r.answer !== "stops")) continue;
+    out.push({ what: group, basis: `All ${members.length} screens in this part are idle: ${listing(members.map((r) => r.name))}.` });
+  }
+  const spare = Math.max(0, ...seats.map((s) => s.total - s.used));
+  if (spare > 0) out.push({ what: `${spare} unused seat${spare === 1 ? "" : "s"}`, basis: "The billing page shows more seats paid for than assigned." });
+  return out;
+}

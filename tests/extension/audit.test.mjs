@@ -1,0 +1,131 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { buildAudit } from "../../extension/lib/evidence.js";
+import { mergeUsage } from "../../extension/lib/recording.js";
+import { NOW, dates, lastRun, list, page, scanOf } from "./helpers.mjs";
+
+const one = (p, options = {}, scan = {}) => {
+  const audit = buildAudit({ scan: scanOf([p], scan), usage: null, answers: {}, now: NOW, ...options });
+  return audit.rows.find((r) => r.key === p.key);
+};
+
+test("a list of work done proves use, and its dates give how often", () => {
+  const row = one(page("Invoices", "/invoices", { tables: [list(1204, 25, dates("2026-12-22", "2026-11-30", 18))] }));
+  assert.equal(row.bucket, "used");
+  assert.equal(row.feature.usage, "daily");
+  assert.equal(row.feature.observed_signals.record_count, 1204);
+  assert.equal(one(page("Orders", "/orders", { tables: [list(40, 40)] })).feature.usage, "rare");
+});
+
+test("a list of set-up items does not prove use", () => {
+  const row = one(page("Workflows", "/workflows", { tables: [list(12, 12, dates("2026-12-01", "2026-01-01", 9))] }));
+  assert.equal(row.bucket, "unknown");
+  assert.equal(row.feature.usage, "unknown");
+  assert.match(row.because, /12 set up/);
+  const ran = one(page("Workflows", "/workflows", { tables: [list(12, 12, lastRun(3, 9, "2026-12-20"))] }));
+  assert.equal(ran.bucket, "used");
+  assert.match(ran.because, /9 of 12 never ran/);
+});
+
+test("'never' needs the whole life of the account", () => {
+  const empty = page("Quotes", "/quotes", { tables: [list(0, 0)], empty: true });
+  assert.equal(one(empty).feature.usage, "never");
+  assert.equal(one(empty).bucket, "idle");
+  assert.equal(one({ ...empty, filtered: "a filter is on" }).feature.usage, "unknown");
+  assert.equal(one(empty, {}, { since: null }).feature.usage, "unknown");
+  assert.equal(one(empty, {}, { since: "2026-06-01" }).feature.usage, "unknown");
+  assert.equal(one({ ...empty, hidden: true, settled: false }).feature.usage, "unknown");
+  const never = page("Workflows", "/workflows", { tables: [list(5, 5, lastRun(0, 5, null))] });
+  assert.equal(one(never).feature.usage, "never");
+  assert.equal(one({ ...never, tables: [list(50, 5, lastRun(0, 5, null))] }).feature.usage, "unknown", "only part of the list was on screen");
+  assert.equal(one({ ...never, tables: [list(5, 5, lastRun(0, 0, null, { never: 5 }))] }).feature.usage, "unknown", "a blank is not 'never'");
+});
+
+test("the vendor's sample records are not use", () => {
+  assert.equal(one(page("Contacts", "/contacts", { tables: [{ ...list(2, 2), samples: 2 }] })).bucket, "unknown");
+  assert.equal(one(page("Contacts", "/contacts", { tables: [{ ...list(3, 3), samples: 2 }] })).bucket, "used");
+});
+
+test("records with nothing new for over a year are idle, but not called never used", () => {
+  const row = one(page("Quotes", "/quotes", { tables: [list(240, 25, dates("2023-05-04", "2022-01-01", 20))] }));
+  assert.equal(row.bucket, "idle");
+  assert.equal(row.feature.usage, "unknown");
+  assert.equal(row.feature.verdict, "DEFER");
+  assert.match(row.because, /nothing new since/i);
+  const partial = one(page("Quotes", "/quotes", { tables: [list(240, 25, dates("2023-05-04", "2022-01-01", 20, { newestFirst: false }))] }));
+  assert.equal(partial.bucket, "used", "newer rows may be on another page");
+});
+
+test("an unfamiliar list counts as use only when its dates spread over time", () => {
+  assert.equal(one(page("Abstracts", "/abstracts", { tables: [list(80, 25)] })).bucket, "unknown");
+  assert.equal(one(page("Abstracts", "/abstracts", { tables: [list(80, 25, dates("2026-12-20", "2026-10-01", 12))] })).bucket, "used");
+});
+
+function usageFile(code, screens, extra = {}) {
+  return { type: "saas-rebuild/usage-file", version: 1, app: "app.example.com", code, role: "Finance", from: "2026-12-01", to: "2026-12-21", screens, ...extra };
+}
+const days = (n) => Array.from({ length: n }, (_, i) => `2026-12-${String(i + 1).padStart(2, "0")}`);
+
+test("counted use settles what a scan cannot; no counted use settles nothing", () => {
+  const usage = mergeUsage([usageFile("aaaaaaaa", { "/reports": { opens: 30, days: days(12), actions: { "Export CSV": 4 } } }), usageFile("bbbbbbbb", { "/reports": { opens: 3, days: days(2), actions: {} } })]);
+  const audit = buildAudit({ scan: scanOf([page("Reports", "/reports"), page("Forecast", "/forecast")]), usage, answers: {}, now: NOW });
+  const [reports, forecast] = audit.rows;
+  assert.equal(reports.bucket, "used");
+  assert.equal(reports.feature.usage, "daily");
+  assert.match(reports.because, /2 of 2 people/);
+  assert.equal(forecast.bucket, "unknown");
+  assert.match(forecast.because, /not opened by the 2 people/i);
+});
+
+test("a screen staff use but the scan missed is added", () => {
+  const usage = mergeUsage([usageFile("aaaaaaaa", { "/payroll/calendar": { opens: 9, days: days(4), actions: {} }, "/orders/:id": { opens: 40, days: days(15), actions: {} } })]);
+  const audit = buildAudit({ scan: scanOf([page("Orders", "/orders")]), usage, answers: {}, now: NOW });
+  assert.deepEqual(audit.rows.map((r) => [r.name, r.bucket]), [["Orders", "used"], ["Payroll calendar", "used"]]);
+});
+
+test("a person's answer decides keep and drop", () => {
+  const pages = [page("Invoices", "/invoices", { tables: [list(90, 25)] }), page("Quotes", "/quotes", { tables: [list(0, 0)], empty: true })];
+  const before = buildAudit({ scan: scanOf(pages), usage: null, answers: {}, now: NOW });
+  assert.deepEqual(before.rows.map((r) => r.feature.verdict), [undefined, undefined]);
+  const after = buildAudit({ scan: scanOf(pages), usage: null, answers: { "/invoices": "stops", "/quotes": "fine" }, now: NOW });
+  assert.deepEqual(after.rows.map((r) => r.feature.verdict), ["KEEP", "DROP"]);
+  assert.equal(after.interviews.length, 2);
+  const needed = buildAudit({ scan: scanOf(pages), usage: null, answers: { "/quotes": "stops" }, now: NOW });
+  assert.notEqual(needed.rows[1].feature.verdict, "DROP");
+});
+
+test("used features become whole jobs with one target each", () => {
+  const recent = () => list(500, 25, dates("2026-12-22", "2026-11-30", 18));
+  const pages = [
+    page("Invoices", "/invoices", { tables: [recent()] }), page("Quotes", "/quotes", { tables: [recent()] }), page("Sales orders", "/orders", { tables: [recent()] }),
+    page("Payments", "/payments", { tables: [recent()] }), page("Overdue reminders workflow", "/workflows/overdue-invoice", { tables: [list(1, 1, lastRun(1, 0, "2026-12-20"))] }),
+    page("Employees", "/employees", { tables: [recent()] }), page("Custom widgets", "/widgets"),
+  ];
+  const audit = buildAudit({ scan: scanOf(pages), usage: null, answers: {}, now: NOW });
+  const cash = audit.jobs.find((j) => j.id === "quote-to-payment");
+  assert.deepEqual(cash.steps.map((s) => s.name), ["Quotes", "Sales orders", "Invoices", "Overdue reminders workflow", "Payments"]);
+  assert.deepEqual(cash.steps.map((s) => s.target), ["app", "app", "app", "automation", "specialist"]);
+  assert.match(cash.recommendation, /quotes, sales orders and invoices/i);
+  assert.match(cash.recommendation, /payments/i);
+  assert.equal(cash.ready, false);
+  assert.ok(audit.jobs.find((j) => j.id === "hire-to-pay"));
+});
+
+test("what could be cancelled is only what is idle with nothing left to check", () => {
+  const quiet = (name, key, group) => page(name, key, { group, tables: [list(0, 0)], empty: true });
+  const audit = buildAudit({ scan: scanOf([
+    quiet("Campaigns", "/campaigns", "Marketing"), quiet("Contacts", "/contacts", "Marketing"),
+    quiet("Tickets", "/tickets", "Service"), page("Conversations", "/chat", { group: "Service" }),
+    page("Billing", "/settings/billing", { seats: [{ used: 4, total: 10 }] }),
+    page("Users", "/settings/users", { tables: [list(10, 10, lastRun(7, 3, "2026-12-20", { header: "Last login", stale90: 2 }))] }),
+  ]), usage: null, answers: {}, now: NOW });
+  assert.deepEqual(audit.cancel.map((c) => c.what), ["Marketing", "6 unused seats"]);
+  assert.deepEqual(audit.people, { total: 10, never: 3, stale: 2 });
+  assert.ok(audit.rows.every((r) => r.name !== "Users" || r.bucket === "settings"));
+});
+
+test("pages outside the plan or the role are not reported as unused", () => {
+  assert.equal(one(page("Forecast", "/forecast", { status: "locked" })).bucket, "not-in-plan");
+  assert.equal(one(page("Payroll", "/payroll", { status: "denied", tables: [list(0, 0)], empty: true })).bucket, "unknown");
+  assert.equal(one(page("Payroll", "/payroll", { status: "error" })).bucket, "unknown");
+});

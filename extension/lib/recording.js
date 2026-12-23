@@ -1,0 +1,125 @@
+// Counting real use, with consent: the admin's setup file, what one person's
+// browser keeps, the file they send back, and the merge.
+import { inScope, routeKey, scopeFor } from "./routes.js";
+import { safeLabel, safePath } from "./words.js";
+
+export const ROLES = ["Sales", "Marketing", "Finance", "Operations", "Service", "People", "Management", "Admin", "Other"];
+const MAX_DAYS = 90;
+const DAY = 86400000;
+const HOST = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]*[a-z0-9])?(:\d{1,5})?$/;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const CODE = /^[a-z0-9]{8}$/;
+
+const addDays = (day, n) => new Date(Date.parse(day) + n * DAY).toISOString().slice(0, 10);
+const localDay = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+const whole = (value) => (Number.isFinite(value) && value > 0 ? Math.min(Math.floor(value), 1e6) : 0);
+
+function parse(text, problem) {
+  if (String(text).length > 5e6) throw new Error(problem);
+  try {
+    const value = JSON.parse(text);
+    if (value && typeof value === "object" && !Array.isArray(value)) return value;
+  } catch { /* reported below */ }
+  throw new Error(problem);
+}
+
+export function makeSetup({ scan, days = 30, now = new Date().toISOString() }) {
+  const screens = Object.values(scan.pages).filter((p) => p.status === "opened").flatMap((p) => [p.key, p.alias]).filter(Boolean);
+  return {
+    type: "saas-rebuild/usage-setup", version: 1,
+    app: { label: scan.scope.label, host: scan.scope.host, local: scan.scope.protocol === "http:" },
+    from: now.slice(0, 10), until: addDays(now.slice(0, 10), Math.min(Math.max(1, days), MAX_DAYS)),
+    accounts: scan.accounts, screens: [...new Set(screens)].slice(0, 500),
+  };
+}
+
+export function readSetup(text, now = new Date().toISOString(), domainOf = () => null) {
+  const problem = "This is not a setup file from the usage audit.";
+  const file = parse(text, problem);
+  if (file.type !== "saas-rebuild/usage-setup" || file.version !== 1 || !HOST.test(file.app?.host || "") || !DATE.test(file.until || "")) throw new Error(problem);
+  if (file.until < now.slice(0, 10)) throw new Error("This count has already ended. Ask for a new setup file.");
+  if (file.until > addDays(now.slice(0, 10), MAX_DAYS)) throw new Error("A count can run for at most 90 days.");
+  // The address decides which site is asked for, never the file's own wording.
+  const host = file.app.host;
+  const scope = scopeFor(`${file.app.local === true ? "http" : "https"}://${host}/`, domainOf(host));
+  if (!scope) throw new Error(problem);
+  const strings = (list, test) => (Array.isArray(list) ? list.filter((s) => typeof s === "string" && s.length < 200 && test(s)).slice(0, 500) : []);
+  return {
+    scope, until: file.until,
+    accounts: strings(file.accounts, (s) => /^[\w-]{2,80}$/.test(s)),
+    screens: strings(file.screens, (s) => s.startsWith("/")),
+  };
+}
+
+export function startLog(setup, { role, code, now = new Date().toISOString() }) {
+  const { screens: listed, ...rest } = setup;
+  return { ...rest, listed, role: ROLES.includes(role) ? role : "Other", code, from: now.slice(0, 10), paused: false, screens: {} };
+}
+
+/** Add one opened screen or pressed button. Returns "ended" once the count is over. */
+export function addEvent(log, { kind, url, label = "", at = new Date() }) {
+  const day = localDay(at);
+  if (day > log.until) return "ended";
+  if (log.paused || !inScope(url, log.scope)) return "ignored";
+  const exact = routeKey(url, new Set(log.accounts));
+  // Screens on the admin's list keep their address; any other keeps listed words only.
+  const key = log.listed.includes(exact) ? exact : safePath(exact);
+  const screen = (log.screens[key] ||= { opens: 0, days: [], actions: {} });
+  if (!screen.days.includes(day)) screen.days.push(day);
+  if (kind === "open") screen.opens += 1;
+  else {
+    const name = safeLabel(label) || "Other button";
+    if (screen.actions[name] || Object.keys(screen.actions).length < 60) screen.actions[name] = (screen.actions[name] || 0) + 1;
+  }
+  return "counted";
+}
+
+export function makeUsageFile(log, now = new Date().toISOString()) {
+  const today = now.slice(0, 10);
+  return { type: "saas-rebuild/usage-file", version: 1, app: log.scope.host, code: log.code, role: log.role, from: log.from, to: today < log.until ? today : log.until, screens: log.screens };
+}
+
+/** Check a staff file and rebuild it from known shapes, so nothing else in it survives. */
+export function readUsageFile(text, scan) {
+  const problem = "This is not a usage file from the usage audit.";
+  const file = parse(text, problem);
+  if (file.type !== "saas-rebuild/usage-file" || file.version !== 1 || !CODE.test(file.code || "") || !DATE.test(file.from || "") || !DATE.test(file.to || "")
+    || file.to < file.from || typeof file.screens !== "object" || !file.screens) throw new Error(problem);
+  if (file.app !== scan.scope.host) throw new Error(`This file is for ${String(file.app).slice(0, 80)}, not ${scan.scope.host}.`);
+  const known = new Set(Object.values(scan.pages).flatMap((p) => [p.key, p.alias]).filter(Boolean));
+  const screens = {};
+  for (const [raw, value] of Object.entries(file.screens).slice(0, 2000)) {
+    if (!raw.startsWith("/") || !value || typeof value !== "object") continue;
+    const key = known.has(raw) ? raw : safePath(raw);
+    const target = (screens[key] ||= { opens: 0, days: [], actions: {} });
+    target.opens += whole(value.opens);
+    const days = Array.isArray(value.days) ? value.days.filter((d) => DATE.test(d) && d >= file.from && d <= file.to) : [];
+    target.days = [...new Set([...target.days, ...days])].sort();
+    for (const [label, n] of Object.entries(value.actions || {}).slice(0, 100)) {
+      const name = label === "Other button" ? label : safeLabel(label);
+      if (name && whole(n)) target.actions[name] = (target.actions[name] || 0) + whole(n);
+    }
+  }
+  return { type: file.type, version: 1, app: file.app, code: file.code, role: ROLES.includes(file.role) ? file.role : "Other", from: file.from, to: file.to, screens };
+}
+
+export function mergeUsage(files) {
+  const latest = new Map();
+  for (const file of files) if (!latest.has(file.code) || latest.get(file.code).to <= file.to) latest.set(file.code, file);
+  const people = [...latest.values()];
+  if (!people.length) return null;
+  const from = people.map((f) => f.from).sort()[0];
+  const to = people.map((f) => f.to).sort().at(-1);
+  const screens = {};
+  for (const file of people) {
+    for (const [key, value] of Object.entries(file.screens)) {
+      const screen = (screens[key] ||= { opens: 0, people: 0, days: new Set(), actions: {} });
+      screen.opens += value.opens;
+      screen.people += 1;
+      value.days.forEach((d) => screen.days.add(d));
+      for (const [name, n] of Object.entries(value.actions)) screen.actions[name] = (screen.actions[name] || 0) + n;
+    }
+  }
+  for (const screen of Object.values(screens)) screen.days = screen.days.size;
+  return { people: people.length, roles: [...new Set(people.map((f) => f.role))].sort(), from, to, windowDays: Math.round((Date.parse(to) - Date.parse(from)) / DAY) + 1, screens };
+}

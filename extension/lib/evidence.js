@@ -1,0 +1,217 @@
+// Turns a scan, staff counts, and the admin's answers into cited features.
+// Every claim names where it came from; the rules in rules.js decide the rest.
+import { cadence, decide, deriveUsage } from "./rules.js";
+import { nameFromKey, classifyRoute } from "./classify.js";
+import { buildJobs, cancelCandidates } from "./jobs.js";
+import { safePath } from "./words.js";
+
+export const SCHEMA_VERSION = "0.13.0";
+const DAY = 86400000;
+// Thirteen months, so a job done once a year is not mistaken for an idle one.
+const QUIET_DAYS = 395;
+const YEAR_DAYS = 365;
+const ADMIN_TYPES = new Set(["settings", "people", "billing", "log", "home"]);
+export const ANSWERS = {
+  stops: { label: "Work stops", criticality: "critical", text: "Work stops without it." },
+  slows: { label: "Work slows", criticality: "important", text: "Work slows without it but does not stop." },
+  fine: { label: "Fine without it", criticality: "none", text: "Nobody needs it." },
+};
+
+const slug = (text) => text.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "screen";
+const age = (day, now) => Math.floor((Date.parse(now) - Date.parse(day)) / DAY);
+const many = (n, one, more = one + "s") => `${n.toLocaleString("en-US")} ${n === 1 ? one : more}`;
+const pretty = (day) => new Date(day + "T00:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+
+function mainTable(page) {
+  return [...page.tables].sort((a, b) => (b.total?.value ?? b.rows) - (a.total?.value ?? a.rows))[0] || null;
+}
+
+/** What the page's own numbers prove. measure === null means they prove nothing about use. */
+function readUse(page, { now, longLived }) {
+  const none = (because, extra = {}) => ({ state: "unknown", because, measure: null, ...extra });
+  if (page.status === "denied") return none("Your sign-in cannot open this page.");
+  if (page.status === "error") return none("The page did not load during the scan.");
+  if (page.status === "queued") return none("The scan stopped before opening this page.");
+  if (ADMIN_TYPES.has(page.type)) return none("A settings screen: written down, not judged");
+  const table = mainTable(page);
+  const shown = table ? table.rows : 0;
+  const total = table ? Math.max(table.total?.value ?? shown, shown) : 0;
+  const complete = Boolean(table) && shown >= total && !table.total?.atLeast;
+  const unread = page.hidden || page.settled === false;
+
+  if (table && total > 0) {
+    const runs = table.columns.filter((c) => c.use === "last-used");
+    const tallies = table.columns.filter((c) => c.use === "tally");
+    if (page.type !== "data") {
+      const noun = page.type === "people" ? "listed" : "set up";
+      const base = `${total.toLocaleString("en-US")} ${noun}`;
+      const column = runs.sort((a, b) => b.counted - a.counted)[0];
+      if (column?.counted > 0) {
+        const neverRan = column.saidNever ? `; ${column.saidNever} of ${shown} never ran` : "";
+        const quiet = (complete || column.newestFirst) && age(column.newest, now) > QUIET_DAYS;
+        const found = { records: total, newest: column.newest, oldest: complete ? column.oldest : null, claim: `${column.counted} of the ${many(shown, "item")} shown have a last-used date; the newest is ${column.newest}.` };
+        if (quiet) return { state: "quiet", because: `${base}, nothing run since ${pretty(column.newest)}`, measure: null, ...found };
+        return { state: "used", because: `${base}, last used ${pretty(column.newest)}${neverRan}`, cadence: "rare", plane: "telemetry", coverage: { kind: "all-time", notes: "The app's own last-used column." }, measure: { metric: "execution-count", value: column.counted, unit: "items with a last-used date" }, ...found };
+      }
+      const tally = tallies.sort((a, b) => b.sum - a.sum)[0];
+      if (tally?.sum > 0) return { state: "used", because: `${base}, ${many(tally.sum, "use")} counted by the app`, cadence: "rare", plane: "telemetry", coverage: { kind: "point-in-time" }, measure: { metric: "execution-count", value: tally.sum, unit: "uses in the app's own column" }, records: total, claim: `The "${tally.header}" column adds up to ${tally.sum} on the rows shown.` };
+      if (column && complete && !page.filtered && !unread && column.saidNever === shown) {
+        return { state: "never", because: `${base}, and the app says none was ever used`, plane: "telemetry", coverage: { kind: "all-time", notes: "The app's own last-used column says never for every item." }, measure: { metric: "execution-count", value: 0, unit: "items with a last-used date" }, records: total, claim: `The last-used column says "never" for all ${many(shown, "item")}.` };
+      }
+      const activity = table.columns.find((c) => c.use === "activity" && c.days >= 3);
+      if (page.type !== "other" || !activity) return none(`${base}. That shows it was configured, not that it is used`, { records: total });
+    }
+    if (table.samples && table.samples >= shown && complete) return none("Only the vendor's sample records are here", { records: 0 });
+    const real = Math.max(1, total - table.samples);
+    const column = table.columns.filter((c) => c.use !== "tally" && c.newest).sort((a, b) => (a.newest < b.newest ? 1 : -1))[0];
+    const base = `${many(real, "record")}${table.total?.atLeast ? " or more" : ""}`;
+    if (!column) return { state: "used", because: base, cadence: "rare", plane: "transactional", coverage: { kind: "point-in-time" }, measure: { metric: "record-count", value: real, unit: "records" }, records: real, claim: `The list shows ${base}.` };
+    const found = { records: real, newest: column.newest, oldest: complete ? column.oldest : null };
+    if ((complete || column.newestFirst) && !page.filtered && age(column.newest, now) > QUIET_DAYS) {
+      return { state: "quiet", because: `${base}, nothing new since ${pretty(column.newest)}`, measure: null, claim: `The list shows ${base}; the newest date is ${column.newest}.`, ...found };
+    }
+    const span = Math.round((Date.parse(column.newest) - Date.parse(column.oldest)) / DAY) + 1;
+    const often = column.newestFirst && age(column.newest, now) <= 30 ? cadence(column.days, span) : "rare";
+    const pace = often === "rare" ? "" : `, on ${column.days} of the last ${span} days shown`;
+    return { state: "used", because: `${base}, newest ${pretty(column.newest)}${pace}`, cadence: often, plane: "transactional", coverage: { kind: "point-in-time" }, measure: { metric: "record-count", value: real, unit: "records" }, claim: `The list shows ${base}; the newest date is ${column.newest}${pace}.`, ...found };
+  }
+
+  if (page.empty || (table && table.total?.value === 0)) {
+    if (unread) return none("The page had not finished loading when it was read");
+    if (page.filtered) return none(`Empty, but ${page.filtered}`);
+    if (page.type === "other") return none("Empty so far", { empty: true });
+    if (!longLived) return none("Empty so far. The account's age is not confirmed as a year or more", { empty: true });
+    return { state: "never", because: "The whole list is empty", plane: "transactional", coverage: { kind: "all-time", notes: "Unfiltered list; the admin confirms the company has used the app for over a year." }, measure: { metric: "record-count", value: 0, unit: "records" }, records: 0, empty: true, claim: "The unfiltered list holds no records." };
+  }
+  return none("No count, date, or log on this page shows whether it is used");
+}
+
+function recordedFor(page, usage, claimed) {
+  if (!usage) return null;
+  const mine = Object.keys(usage.screens).filter((key) => !claimed.has(key) && (key === page.key || key === page.alias || key.startsWith(page.key + "/:id") || (page.alias && key.startsWith(page.alias + "/:id"))));
+  if (!mine.length) return null;
+  const parts = mine.map((key) => { claimed.add(key); return usage.screens[key]; });
+  const actions = {};
+  for (const part of parts) for (const [name, n] of Object.entries(part.actions)) actions[name] = (actions[name] || 0) + n;
+  return {
+    opens: parts.reduce((n, p) => n + p.opens, 0),
+    presses: Object.values(actions).reduce((a, b) => a + b, 0),
+    people: Math.max(...parts.map((p) => p.people)), days: Math.max(...parts.map((p) => p.days)),
+    actions: Object.entries(actions).filter(([name]) => name !== "Other button").sort((a, b) => b[1] - a[1]).slice(0, 8),
+  };
+}
+
+export function buildAudit({ scan, usage = null, answers = {}, now = new Date().toISOString() }) {
+  const longLived = Boolean(scan.since) && age(scan.since, now) >= YEAR_DAYS;
+  const observedAt = (scan.finishedAt || scan.startedAt).replace(/\.\d+Z$/, "Z");
+  const pages = Object.values(scan.pages);
+  const keys = new Set(pages.map((p) => p.key));
+  // "/deals?view=board" is another look at "/deals", not a second feature.
+  const listed = pages.filter((p) => !(p.key.includes("?") && p.type === "data" && keys.has(p.key.split("?")[0])));
+  for (const item of scan.queue) {
+    if (item.area !== "nav" || !item.key || keys.has(item.key)) continue;
+    listed.push({ key: item.key, name: item.label || nameFromKey(item.key), group: item.group, ...classifyRoute(item.label, item.key), status: "queued", tables: [], actions: [], seats: [] });
+  }
+  const claimed = new Set();
+  const interviews = [];
+  const ids = new Set();
+  const rows = [];
+
+  const add = (page, use, recorded) => {
+    let id = slug(page.name);
+    for (let n = 2; ids.has(id); n += 1) id = `${slug(page.name)}-${n}`;
+    ids.add(id);
+    const source = `Usage audit of ${scan.scope.host}, ${safePath(page.key)}`;
+    const cite = (part, fields) => ({ evidence_id: `${id}-${part}`, source, observed_at: observedAt, confidence: "high", sensitivity: "internal", ...fields });
+    const evidence = [];
+    let usageValue = "unknown";
+    let bucket = "unknown";
+    let because = use.because;
+    const structure = cite("seen", {
+      evidence_class: "structure", plane: "ui-walk", claim: use.state === "quiet" ? use.claim : page.status === "recorded" ? "Staff opened this screen; the scan did not reach it." : page.status === "opened" ? "The screen opened and was read during the scan." : use.because + ".",
+      coverage: { kind: "point-in-time" }, supports: ["verdict"],
+    });
+    if (use.measure) {
+      evidence.push(cite("count", { evidence_class: "runtime", plane: use.plane, claim: use.claim, coverage: use.coverage, supports: ["usage"], measure: use.measure }));
+      usageValue = use.state === "never" ? "never" : use.cadence;
+      bucket = use.state === "never" ? "idle" : "used";
+    } else if (use.state === "quiet") bucket = "idle";
+    if (recorded) {
+      const often = cadence(recorded.days, usage.windowDays) || "rare";
+      const rank = { rare: 0, weekly: 1, daily: 2 };
+      evidence.push(cite("recorded", {
+        evidence_class: "runtime", plane: "telemetry", source: `Usage audit counts from ${many(usage.people, "person", "people")}, ${safePath(page.key)}`,
+        claim: `Opened ${many(recorded.opens, "time")} on ${many(recorded.days, "day")} by ${recorded.people} of ${many(usage.people, "person", "people")} counted.`,
+        coverage: { kind: "window-bounded", start: usage.from, end: usage.to, notes: "Only the people who agreed to be counted." }, supports: ["usage"],
+        measure: { metric: "event-count", value: Math.max(1, recorded.opens + recorded.presses), unit: "screens opened and buttons pressed", window_start: usage.from, window_end: usage.to },
+      }));
+      usageValue = usageValue in rank && rank[usageValue] >= rank[often] ? usageValue : often;
+      because = `Used by ${recorded.people} of ${usage.people} people on ${many(recorded.days, "day")}${use.measure || use.state === "quiet" ? `. ${use.because}` : ""}`;
+      bucket = "used";
+    } else if (usage && bucket === "unknown" && page.status === "opened") {
+      because = `${use.because.replace(/\.$/, "")}. Not opened by the ${many(usage.people, "person", "people")} counted, which does not prove it is unused`;
+    }
+    if (page.status === "locked") { bucket = "not-in-plan"; because = "Not part of your plan"; }
+    else if (ADMIN_TYPES.has(page.type)) bucket = "settings";
+
+    const answer = ANSWERS[answers[page.key]] ? answers[page.key] : null;
+    const feature = {
+      schema_version: SCHEMA_VERSION, id, nav_path: page.group ? `${page.group} > ${page.name}` : page.name, name: page.name, kind: page.kind,
+      ...(page.type === "data" ? { data_entities: [slug(page.name)] } : {}),
+      ...(page.actions?.length ? { actions: page.actions } : {}),
+      observed_signals: { record_count: use.records ?? null, newest_record: use.newest ?? null, oldest_record: use.oldest ?? null, empty_state: use.empty === true, notes: because },
+      usage: usageValue,
+    };
+    if (answer) {
+      const { criticality, text } = ANSWERS[answer];
+      const statement = `st-${id}`;
+      interviews.push({
+        schema_version: SCHEMA_VERSION, statement_id: statement, session: { session_id: "usage-audit", channel: "live", collected_at: observedAt, collected_by: "administrator" },
+        respondent: { respondent_id: "r-01", role: "administrator", user_group: "administrators" }, consent: { recorded: true, scopes: ["teardown"] },
+        topic: "keep", text, verbatim: false, sensitivity: "internal", feature_id: id, linked_by: "analyst",
+      });
+      evidence.push(cite("answer", { evidence_class: "human-framing", plane: "interview", source: "Administrator's answer in the usage audit", claim: text, coverage: { kind: "point-in-time" }, confidence: "medium", supports: ["criticality"], statement_ids: [statement] }));
+      feature.criticality = criticality;
+      if (criticality === "critical") feature.business_processes = [slug(page.group || page.name)];
+    }
+    if (usageValue === "never") feature.unused_reason = answer === "fine" ? "never-needed" : "unknown";
+    feature.evidence = evidence;
+    const decision = decide(feature);
+    // A drop also needs a person to say nobody needs it.
+    if (decision.verdict && !(decision.verdict === "DROP" && !answer) && !["settings", "not-in-plan"].includes(bucket)) {
+      feature.verdict = decision.verdict;
+      feature.why = `${because}. ${{ KEEP: "Keep what it does.", DROP: "Leave it out of the replacement.", DEFER: "Not enough evidence to decide.", SIMPLIFY: "Simplify it." }[decision.verdict]}`.replace(/\.\. /g, ". ");
+      const cited = evidence.filter((c) => decision.evidence_ids.includes(c.evidence_id) && c.evidence_class !== "human-framing");
+      if (cited.length) cited.forEach((c) => c.supports.push("verdict"));
+      else evidence.push(structure);
+    }
+    if (!evidence.length) evidence.push(structure);
+    if (deriveUsage(feature) !== feature.usage) throw new Error(`Usage for ${page.name} is not supported by its evidence.`);
+    rows.push({ key: page.key, name: page.name, group: page.group || "", type: page.type, bucket, because: because.replace(/\.$/, ""), answer, recorded, feature });
+  };
+
+  for (const page of listed) add(page, readUse(page, { now, longLived }), ["opened", "error"].includes(page.status) ? recordedFor(page, usage, claimed) : null);
+  for (const key of Object.keys(usage?.screens || {})) {
+    if (claimed.has(key)) continue;
+    const base = key.replace(/\/:id.*$/, "") || key;
+    const name = base.split("/").filter((s) => s && !s.startsWith(":")).length > 1 ? twoPart(base) : nameFromKey(base);
+    const page = { key: base, name, group: "", ...classifyRoute(name, base), status: "recorded", tables: [], actions: [], seats: [] };
+    add(page, { state: "unknown", because: "The scan did not reach this screen", measure: null }, recordedFor({ key }, usage, claimed));
+  }
+
+  const roster = pages.filter((p) => p.type === "people").map(mainTable).filter(Boolean)
+    .map((t) => ({ t, c: t.columns.find((c) => c.use === "last-used") })).find(({ c }) => c);
+  const people = roster ? { total: Math.max(roster.t.total?.value ?? 0, roster.t.rows), never: roster.c.never, stale: roster.c.stale90 } : null;
+  const seats = pages.flatMap((p) => p.seats || []).filter((s) => s.total >= s.used);
+  const count = (bucket) => rows.filter((r) => r.bucket === bucket).length;
+  return {
+    rows, interviews, people, seats, jobs: buildJobs(rows), cancel: cancelCandidates(rows, seats),
+    logs: pages.filter((p) => p.type === "log" && p.status === "opened").map((p) => p.name),
+    counts: { used: count("used"), idle: count("idle"), unknown: count("unknown"), settings: count("settings"), notInPlan: count("not-in-plan") },
+  };
+}
+
+function twoPart(key) {
+  const [first, ...rest] = key.split("?")[0].split(/[/#]/).filter((s) => s && !s.startsWith(":") && !/^(app|\d-\d+)$/.test(s)).slice(-2).map((s) => nameFromKey("/" + s));
+  return [first, ...rest.map((s) => s.toLowerCase())].join(" ");
+}
