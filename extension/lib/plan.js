@@ -1,5 +1,7 @@
 // The optional replacement plan. Claude gets the numbers on the report and
 // nothing else, and only after the person has seen the exact text.
+import { productOf } from "./routes.js";
+
 export const MODEL = "claude-opus-5-6";
 const ENDPOINT = "https://api.anthropic.com/v1/messages";
 
@@ -21,10 +23,10 @@ Give three to six phases in the order to build them. Each phase replaces one who
 const OFTEN = { daily: "most days", weekly: "most weeks", rare: "used" };
 const ANSWER = { stops: "work stops without it", slows: "work slows without it", fine: "nobody needs it" };
 
-/** Exactly what is sent: feature names, results, and counts. No address, no people. */
+/** Exactly what is sent: the product's web domain, feature names, results, and counts. No page addresses, no people. */
 export function planInput({ audit, scan, usage }) {
   return JSON.stringify({
-    product: scan.scope.label,
+    product: productOf(scan.scope),
     scan_finished: scan.status === "done",
     counted: usage ? { people: usage.people, days: usage.windowDays } : null,
     jobs: audit.jobs.map((job) => ({

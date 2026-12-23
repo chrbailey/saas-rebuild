@@ -19,8 +19,8 @@ load it from a folder:
 2. Tick the box to confirm that you may review the account, then press
    **Scan this app**. Chrome asks you to allow that one site.
 3. Keep the panel open and the scan tab in front while it opens the app's menu
-   pages, and do not work in the app in another tab meanwhile. Closing either one pauses the scan, and **Continue** goes on from
-   there. It also stops at 150 pages, when the app asks you to sign in again, or
+   pages, and do not work in the app in another tab meanwhile. Closing either one
+   pauses the scan, and **Continue** goes on from there. It also stops at 150 pages, when the app asks you to sign in again, or
    when the app says it is going too fast.
 4. If a menu name could be a person's or a customer's, the panel asks you
    whether it is a feature. Tick the ones that are. If one was not opened yet,
@@ -30,7 +30,8 @@ load it from a folder:
 6. Save the report (a web page or PDF), the table (CSV), or the audit file.
 
 Some menus open only with a click, and some links sound as if opening them
-would change something, such as "Refund requests". The report names both kinds. Open one yourself and press
+would change something, such as "Refund requests". The report names both kinds,
+and menu entries that lead to another site. Open one yourself and press
 **Add the page I'm on**.
 
 ## Count real use
@@ -58,15 +59,18 @@ notice, consent, or talks with a works council.
 
 Labels are rebuilt from a fixed list of business words, so a button called
 "Email Jane Smith" is kept as "Email …". A menu name is kept only when every word
-in it is on that list, or when you say that it is a feature. Words in an address
-that are not on the list, and the name of your workspace, are replaced by a code.
+in it is on that list, or when you say that it is a feature. Words in the address
+of a page that are not on the list are replaced by a code. The files you save do
+hold the app's web address, such as "yourcompany.example.com".
 The addresses still to open, and the menu names you have not checked yet, stay in
 the browser's memory and are gone when you close it. After that the scan opens a
-few pages again to find the addresses. A name made only of business words, such as
+few pages again to find the addresses, and **Find the names again** does the same
+for the names. A name made only of business words, such as
 "Mark Price", is kept as the app shows it, so read a file before you share it.
 
 The replacement plan is optional. The report shows the exact text first: the
-product's name, feature names, results, and your answers. You can paste it into
+product's web domain without your workspace's part of it, feature names, results,
+and your answers. A company's own domain is left as it is. You can paste it into
 Claude yourself, or use your own Anthropic API key. The key is held only until
 the plan is back.
 
@@ -82,18 +86,22 @@ the two versions on generated cases.
 - **Idle:** needs proof. An empty list, in an account you confirm is over a year
   old. A complete list that says "never" for each item. Or a complete list of
   work, such as orders, with nothing new for 13 months. Nothing may narrow the
-  list, and nothing on the page may be left unexplained.
-- **Not yet known:** everything else, such as a board of cards, a list with a
-  filter or a control the scan does not recognise, a list that does not say how
-  long it is, or a date it cannot read. Being set up is not proof of use, and a
-  few quiet weeks are not proof of the opposite.
+  list, and nothing on the page may be left unexplained. It still means "the scan
+  saw no use", so ask the people who would know.
+- **Not yet known:** everything else. Examples are a board of cards, a list with a
+  filter or a control the scan does not recognise, a screen that waits for a
+  search, a queue that can be empty because the work is done, a list that does not
+  say how long it is, a page that did not load fully, or a date the scan cannot
+  read. Being set up is not proof of use, and a few quiet weeks are not proof of
+  the opposite.
 
 Old dates on a list of people, products, or contracts are normal, so there only an
 old "last used" or "last activity" date counts as quiet.
 
-A part of the app is listed as one to stop paying for only when every screen in
-it is idle and you have answered that work would be fine without each one. A part
-with a link the scan left closed, or with a used page inside it, is not listed.
+A part of the app is listed as one to stop paying for only when the scan is
+finished, every screen in it is idle, and you have answered that work would be
+fine without each one. A part is not listed when it has a link the scan left
+closed or could not follow, a name you have not checked, or a used page inside it.
 
 ## Go further
 
@@ -112,6 +120,9 @@ python skills/saas-rebuild/tools/render_status.py runs/example
 - It sees what the signed-in person can see. Work done through an API or
   another system does not show.
 - It reads English labels.
+- An empty page gets about seven seconds to fill. An app that says "nothing here"
+  for longer than that before its list arrives can look idle.
+- It cannot see a filter that an app applies without showing it on the page.
 - Google, Microsoft, and Zoho share one sign-in across many products, so there it
   covers only the exact address you approve.
 
@@ -127,4 +138,5 @@ node --test tests/extension/*.e2e.mjs
 The second set needs a browser. It runs the real extension against a fictional
 app with planted customer names, links that would do damage, and known answers.
 It also reads a set of page layouts that are easy to get wrong, and tries an app
-with its own background worker, a second window, and a browser restart.
+with its own background worker, an app that saves while its page closes, a second
+window, and a browser restart.

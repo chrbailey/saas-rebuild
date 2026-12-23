@@ -8,6 +8,7 @@ import { extractPage, mergeFrames, readCarefully } from "../../extension/lib/ext
 import { buildAudit } from "../../extension/lib/evidence.js";
 import { createScan, runScan } from "../../extension/lib/scanner.js";
 import { inScope, scopeFor } from "../../extension/lib/routes.js";
+import { mergeUsage } from "../../extension/lib/recording.js";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
 let browser;
@@ -21,10 +22,11 @@ const menu = (...items) => `<nav>${items.map(([href, text]) => `<a href="${href}
 const later = (html, ms) => `<script>setTimeout(()=>{document.getElementById("box").innerHTML=${JSON.stringify(html)}},${ms})</script>`;
 
 /** Scan a small site and return the finished scan, its audit, and what the server was asked for. */
-async function scanSite(pages, { answers = {}, runs = 1, start = "/home" } = {}) {
+async function scanSite(pages, { answers = {}, runs = 1, start = "/home", usage = null, limits = {}, serve = null, wait = { emptyMs: 1800 } } = {}) {
   const asked = [];
   const server = http.createServer((request, response) => {
     asked.push(request.url);
+    if (serve?.(request, response)) return undefined;
     const { pathname } = new URL(request.url, "http://x");
     const found = pages[request.url] ?? pages[pathname];
     if (found?.to) { response.writeHead(302, { location: found.to }); return response.end(); }
@@ -44,13 +46,13 @@ async function scanSite(pages, { answers = {}, runs = 1, start = "/home" } = {})
   const names = {};
   const statuses = [];
   for (let n = 0; n < runs; n += 1) {
-    await runScan(scan, { async visit(url) { await page.goto(url); return readCarefully(read); } }, { limits: { pauseMs: 0 }, unsure: (key, { label }) => { names[key] = label; } });
+    await runScan(scan, { async visit(url) { await page.goto(url); return readCarefully(read, wait); } }, { limits: { pauseMs: 0, ...limits }, unsure: (key, { label }) => { names[key] = label; } });
     statuses.push(scan.status);
   }
   await page.close();
   server.closeAllConnections();
   server.close();
-  const audit = buildAudit({ scan, answers });
+  const audit = buildAudit({ scan, answers, usage });
   return { scan, audit, asked, names, statuses, row: (name) => audit.rows.find((r) => r.name === name) };
 }
 
@@ -63,7 +65,7 @@ async function judge(cases, wrap = (name, body, nav) => `${nav}<main><h1>${name}
   return site;
 }
 
-describe("page layouts", { concurrency: 8 }, () => {
+describe("page layouts", { concurrency: 16 }, () => {
 test("a busy page is not empty because one part of it is", () => judge([
   ["Products", "/products", `<p>214 products</p><div>${rows(40, (i) => `<div class="card"><b>Product ${i}</b><p>${i ? "In stock" : "No image available"}</p></div>`).join("")}</div>`, "unknown"],
   ["Deals", "/deals", `<div class="col"><h2>Open 31</h2>${rows(31, (i) => `<div>Deal ${i}</div>`).join("")}</div><div class="col"><h2>Lost</h2><p>No deals in this stage yet</p></div>`, "unknown"],
@@ -103,7 +105,7 @@ test("a list narrowed in any of the usual ways proves nothing about never", () =
   ["Orders", "/orders", `<a class="tab" aria-current="page" href="/orders">Open</a> <a class="tab" href="/orders?s=all">All</a><p>No orders found</p>`, "unknown"],
   ["Bills", "/bills", `${table(["No", "Created"], [])}<p>Showing 0 to 0 of 0 entries (filtered from 1,204 total entries)</p>`, "unknown"],
   ["Tasks", "/tasks", `<label><input type="checkbox" checked> Hide completed</label><p>No tasks found</p>`, "unknown"],
-  ["Tickets", "/tickets", `<select aria-label="Status"><option selected>All statuses</option><option>Open</option></select><select aria-label="Rows"><option>10</option><option selected>25</option></select><p>No tickets found</p>`, "idle"],
+  ["Quotes", "/quotes", `<select aria-label="Status"><option selected>All statuses</option><option>Open</option></select><select aria-label="Rows"><option>10</option><option selected>25</option></select><p>No quotes found</p>`, "idle"],
 ]));
 
 test("dates without a year are this year's", async () => {
@@ -262,10 +264,115 @@ test("only a real total makes a list complete", async () => {
     ["Items", "/items", `${table(["Item", "Modified"], rows(5, (i) => [`SKU ${i}`, day(i)]))}<div>Total: 640</div>`, "used"],
   ]);
   assert.match(site.row("Contacts").because, /about 12,500 records/);
-  assert.match(site.row("Orders").because, /25 records or more/);
+  assert.match(site.row("Orders").because, /page shows more than this list/);
   assert.match(site.row("Sales").because, /^8 records/);
   assert.match(site.row("Receipts").because, /^5 records/);
   assert.match(site.row("Items").because, /^640 records/);
+});
+
+test("a screen that waits for a search proves nothing", () => judge([
+  ["Invoices", "/invoices", `<form><label>Customer <input type="text"></label><label>Number <input type="text"></label><button>Search</button></form>${table(["No", "Created"], [])}<p>No records to display</p>`, "unknown"],
+  ["Payments", "/payments", `<input type="search" aria-label="Search payments"><button>Search</button><p>Use the search above to find a payment.</p><p>0 results</p>`, "unknown"],
+  ["Orders", "/orders", `<input type="search" aria-label="Search orders"><button>Search</button><p>No orders found</p>`, "unknown"],
+  ["Quotes", "/quotes", `<input type="search" aria-label="Search quotes"><button>Search</button><p>No quotes yet</p>`, "idle"],
+  ["Bills", "/bills", `<input type="search" placeholder="Search"><p>No matching records found</p>`, "unknown"],
+]));
+
+test("a queue that is empty because the work is done proves nothing", () => judge([
+  ["Requests", "/requests", `<p>No requests awaiting approval</p>`, "unknown"],
+  ["Expense approvals", "/expenses/approvals", `<p>No approvals found</p>`, "unknown"],
+  ["Pay bills", "/pay-bills", `<p>No bills found</p>`, "unknown"],
+  ["Approve sales orders", "/orders/approval", `<p>No orders found</p>`, "unknown"],
+  ["Orders", "/orders", `<p>No orders to ship</p>`, "unknown"],
+  ["Tasks", "/tasks", `<p>No tasks found</p>`, "unknown"],
+  ["Tickets", "/tickets", `<div>0 tickets</div>`, "unknown"],
+  ["Cases", "/cases", `<p>No cases yet</p>`, "idle"],
+  ["Payments", "/payments", `<p>No payments found</p>`, "idle"],
+]));
+
+test("a link to the rest of a list shows that this page holds only a part", () => judge([
+  ["Orders", "/orders", `<ul><li class="active"><a href="/orders?status=unfulfilled">Unfulfilled</a></li><li><a href="/orders?status=fulfilled">Fulfilled</a></li></ul><p>No orders yet</p>`, "unknown"],
+  ["Shipments", "/shipments", `<div class="views"><a class="on" href="/shipments?view=open">To ship</a><a href="/shipments?view=done">Done</a></div><p>No shipments yet</p>`, "unknown"],
+  ["Tasks", "/tasks", `<p>No tasks yet</p><a href="/tasks/completed">View completed tasks</a>`, "unknown"],
+  ["Projects", "/projects", `<div class="empty-state"><p>No projects yet</p><button>Show archived projects</button></div>`, "unknown"],
+  ["Documents", "/documents", `<a href="/documents?folder=7">Contracts 2024</a><a href="/documents?folder=8">Leases</a><p>No documents yet</p>`, "unknown"],
+  ["Quotes", "/quotes", `<a href="/quotes?sort=created">Created</a><p>No quotes yet</p>`, "idle"],
+]));
+
+test("a filter counts wherever the page puts it", async () => {
+  const on = { Conversations: `<nav><a href="/conversations?box=mine">Mine</a><a href="/conversations?box=done">Closed 1,204</a></nav>`, Bookings: `<header><button aria-haspopup="listbox" aria-label="Location">Harbour side</button></header>`,
+    Quotes: `<header><button>Site: Harbour ▾</button></header>`, Orders: `<aside>${rows(6, (i) => `<a href="/orders?open=${i}"><b>Bramble ${i}</b><br><span>$${i}40.00</span></a>`).join("")}</aside>` };
+  await judge([
+    ["Conversations", "/conversations", `<p>No conversations yet</p>`, "unknown"],
+    ["Bookings", "/bookings", `<p>No bookings yet</p>`, "unknown"],
+    ["Quotes", "/quotes", `<p>No quotes yet</p>`, "unknown"],
+    ["Orders", "/orders", `<p>No orders yet</p>`, "unknown"],
+    ["Contracts", "/contracts", `<p>No contracts yet</p>`, "idle"],
+  ], (name, body, nav) => `${nav}${on[name] || ""}<main><h1>${name}</h1>${body}</main>`);
+  await judge([["Invoices", "/invoices", `<p>No invoices yet</p>`, "unknown"], ["Bills", "/bills", `<p>No bills yet</p>`, "idle"]],
+    (name, body, nav) => `${nav}<header><h1>${name}</h1>${name === "Invoices" ? `<select aria-label="Status"><option>All</option><option selected>Draft</option></select>` : ""}</header><div>${body}</div>`);
+});
+
+test("other content beside an old list keeps it from being called idle", () => judge([
+  ["Orders", "/orders", `${rows(4, (i) => `<div class="card"><h3>Order ${i}</h3><p>Bramble ${i}</p><button>⋮</button></div>`).join("")}${table(["No", "Created"], rows(3, (i) => [`O${i}`, day(500 + i)]), "3 orders")}`, "unknown"],
+  ["Tickets", "/tickets", `<p>31 open tickets, oldest 2 days</p>${table(["No", "Created"], rows(3, (i) => [`T${i}`, day(500 + i)]), "3 tickets")}`, "unknown"],
+  ["Deals", "/deals", table(["Deal", "Created / updated"], rows(3, (i) => [`D${i}`, `<div>${day(500 + i)}</div><div>${day(i)}</div>`]), "3 deals"), "unknown"],
+  ["Campaigns", "/campaigns", table(["Name", "Status", "Created"], rows(3, (i) => [`C${i}`, "Running", day(500 + i)]), "3 campaigns"), "unknown"],
+  ["Bills", "/bills", table(["No", "Created"], rows(3, (i) => [`B${i}`, day(500 + i)]), "3 bills"), "idle"],
+  // The heading says "newest first", and the rows say otherwise.
+  ["Quotes", "/quotes", table(["No", "Created"], rows(5, (i) => [`Q${i}`, day(500 + (i % 2) * 40)]), "1–5 of 90").replace("<th>Created", `<th aria-sort="descending">Created`), "unknown"],
+  ["Receipts", "/receipts", table(["No", "Created"], rows(5, (i) => [`R${i}`, day(500 + i)]), "1–5 of 90").replace("<th>Created", `<th aria-sort="descending">Created`), "idle"],
+]));
+
+test("a list someone set up once is not work done", () => judge([
+  ...["Payment methods", "Leave policies", "Event types", "Job titles", "Meeting rooms", "Email accounts"].map((name) => [name, "/" + name.toLowerCase().replace(" ", "-"), table(["Name", "Created"], rows(5, (i) => [`X${i}`, day(500 + i)]), `5 ${name.toLowerCase()}`), "unknown"]),
+  ["Payments", "/payments", table(["No", "Created"], rows(5, (i) => [`P${i}`, day(500 + i)]), "5 payments"), "idle"],
+]));
+
+test("a list that could not be loaded is not an empty one", async () => {
+  const names = ["Invoices", "Quotes", "Orders", "Bills"];
+  const nav = menu(["/home", "Home"], ...names.map((name) => ["/" + name.toLowerCase(), name]));
+  const site = (body) => ({ "/home": nav, ...Object.fromEntries(names.map((name) => ["/" + name.toLowerCase(), `${nav}<main><h1>${name}</h1>${body(name)}</main>`])) });
+  const buckets = (done) => names.map((name) => done.row(name).bucket);
+  const said = scanSite(site((name) => `<div role="alert">We could not load this list. Try again later.</div><p>No ${name.toLowerCase()} yet</p>`));
+  const load = (name) => `<div id="l"></div><script>fetch("/api/${name.toLowerCase()}").then((r)=>r.ok?r.json():[]).then((d)=>{document.getElementById("l").innerHTML="<p>No ${name.toLowerCase()} yet</p>"});fetch("/api/beacon")</script>`;
+  const answer = (path, status) => (request, response) => { if (!request.url.startsWith("/api")) return false; response.writeHead(request.url === path ? status : 200); response.end("[]"); return true; };
+  const [everywhere, refused, beacon, slowed] = await Promise.all([said, ...[["/api/invoices", 500], ["/api/beacon", 403], ["/api/invoices", 429]].map(([path, status]) => scanSite(site(load), { serve: answer(path, status) }))]);
+  assert.deepEqual(buckets(everywhere), ["unknown", "unknown", "unknown", "unknown"], "the same error on every page is still an error");
+  assert.deepEqual(buckets(refused), ["unknown", "idle", "idle", "idle"], "the page hides that its own request was refused");
+  assert.deepEqual(buckets(beacon), ["idle", "idle", "idle", "idle"], "one that fails everywhere is not about the list");
+  assert.equal(slowed.scan.status, "too-fast");
+});
+
+test("an empty page is given time to fill", async () => {
+  const nav = menu(["/home", "Home"], ["/invoices", "Invoices"]);
+  const site = await scanSite({ "/home": nav, "/invoices": `${nav}<main><h1>Invoices</h1><div id="box"><p>No invoices yet</p></div></main>${later(table(["No", "Created"], rows(25, (i) => [`I${i}`, day(i)]), "1–25 of 1,204"), 6000)}` }, { wait: {} });
+  assert.equal(site.row("Invoices").bucket, "used");
+});
+
+test("a list drawn without a table shows use, and never the opposite", async () => {
+  const card = (tag, i, age) => `<${tag} class="row"><span>Bramble ${i}</span><span>${day(age + i)}</span><span>Open</span></${tag}>`;
+  const site = await judge([
+    ["Tickets", "/tickets", `<div class="list">${rows(25, (i) => card("div", i, 0)).join("")}</div><div>1–25 of 1,204</div>`, "used"],
+    ["Tasks", "/tasks", `<ul>${rows(9, (i) => card("li", i, 0)).join("")}</ul>`, "used"],
+    ["Orders", "/orders", `<ul>${rows(9, (i) => `<li><span>Order ${i + 1}</span><span>${day(500 + i)}</span></li>`).join("")}</ul>`, "unknown"],
+    ["Bills", "/bills", `<h2>What's new</h2><ul>${rows(6, (i) => card("li", i, 0)).join("")}</ul>`, "unknown"],
+    ["Appointments", "/appointments", `<table><thead><tr>${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => `<th>${d}</th>`).join("")}</tr></thead><tbody>${rows(5, (w) => `<tr>${rows(7, (d) => `<td>${w * 7 + d + 1}</td>`).join("")}</tr>`).join("")}</tbody></table>`, "unknown"],
+  ]);
+  assert.match(site.row("Tickets").because, /1,204 records/);
+});
+
+test("menu entries that cannot be followed are reported", async () => {
+  const nav = `<nav><a href="/home">Home</a><div><h3>Payroll</h3><ul><li><a href="/timesheets">Timesheets</a></li><li><a href="/expenses">Expenses</a></li><li><a href="#" onclick="return false">Pay runs</a></li><li><a href="javascript:void(0)">Payslips</a></li></ul></div>
+    <div><h3>Service</h3><ul><li><a href="/cases">Cases</a></li><li><a href="/contracts">Contracts</a></li><li><a href="https://partner.example/visits">Visits</a></li></ul></div><ul><li><a href="#">Reports</a><ul><li><a href="/reports/sales">Sales report</a></li></ul></li></ul></nav>`;
+  const empty = (name) => `${nav}<main><h1>${name}</h1><p>No ${name.toLowerCase()} yet</p></main>`;
+  const many = `${nav}<main><h1>Home</h1>${rows(700, (i) => `<a href="/tags?tag=t${i}">t${i}</a>`).join(" ")}</main><nav><a href="/orders">Orders</a></nav>`;
+  const site = await scanSite({ "/home": many, "/timesheets": empty("Timesheets"), "/expenses": empty("Expenses"), "/cases": empty("Cases"), "/contracts": empty("Contracts"), "/orders": empty("Orders"), "/reports/sales": nav });
+  assert.deepEqual(site.scan.unopened, ["Pay runs", "Payslips"], "a heading that only folds its own links is not a screen");
+  assert.deepEqual(site.scan.skipped["leaves-the-app"].map((item) => [item.label, item.group]), [["Visits", "Service"]]);
+  assert.equal(site.row("Orders").bucket, "idle", "the menu is read to its end");
+  assert.deepEqual(["Timesheets", "Expenses", "Cases", "Contracts"].map((name) => site.row(name).bucket), ["idle", "idle", "idle", "idle"]);
+  assert.deepEqual(site.audit.confirm, [], "neither part of the app was seen in full");
 });
 
 test("ordinary empty pages are still recognised", () => judge([
@@ -275,8 +382,11 @@ test("ordinary empty pages are still recognised", () => judge([
   ["Payments", "/payments", `<p>No payments yet. Get paid 2 times faster.</p><button>Learn more</button>`, "idle"],
   ["Campaigns", "/campaigns", `<div>Your trial ends soon. <a href="#">Upgrade now</a></div><p>No campaigns yet</p>`, "idle"],
   ["Leads", "/leads", `<p>There are no leads.</p>`, "idle"],
+  ["Expenses", "/expenses", `<p>Expenses help you see where money goes.</p><p>No expenses yet</p><div>Rows per page: 25</div>`, "idle"],
+  ["Receipts", "/receipts", `<div><span>$0.00</span><span>outstanding</span></div>${table(["No", "Created"], [["No data available in table"]])}`, "idle"],
+  ["Proposals", "/proposals", `<h2>Your proposals will show here</h2><button>Create proposal</button>`, "idle"],
   ["Deals", "/deals", `<p>No deals</p>`, "idle"],
-  ["Tickets", "/tickets", `<div>0 tickets</div>`, "idle"],
+  ["Refunds", "/refunds", `<div>0 refunds</div>`, "idle"],
   ["Projects", "/projects", `<p>No records to display.</p>`, "idle"],
   ["Vendors", "/vendors", `<h2>Add a vendor to get started</h2><p>Vendors you add will show up here.</p>`, "idle"],
   ["Orders", "/orders", `<div class="EmptyState"><h2>You don't have any orders yet</h2><p>Import</p><p>From a file</p></div>`, "idle"],
@@ -304,13 +414,22 @@ test("a part of the app is offered for cancelling only when all of it was seen i
   const empty = (name, extra = "") => `${nav}<main><h1>${name}</h1>${extra}<p>No ${name.toLowerCase()} yet</p></main>`;
   const pages = { "/home": nav, "/timesheets": empty("Timesheets"), "/time-off": empty("Time off"), "/campaigns": empty("Campaigns", `<a href="/campaigns/emails">Emails</a>`), "/landing-pages": empty("Landing pages"),
     "/campaigns/emails": `${nav}<main><h1>Emails</h1>${table(["Subject", "Sent"], rows(25, (i) => [`S${i}`, day(i)]), "1–25 of 1,204")}</main>`, "/tickets": empty("Tickets"), "/cases": empty("Cases") };
-  const site = await scanSite(pages);
+  const fine = Object.fromEntries(["/timesheets", "/time-off", "/campaigns", "/landing-pages", "/tickets", "/cases"].map((key) => [key, "fine"]));
+  const usage = mergeUsage([{ code: "abcdefgh", role: "Other", from: "2026-12-01", to: "2026-12-20", screens: { "/tickets/board": { opens: 9, days: ["2026-12-01"], actions: {} } } }]);
+  const swatches = Object.fromEntries(Object.entries(pages).map(([path, body]) => [path, body.replace("Cases</a></li>", `Cases</a></li><li><a href="/products/swatches">Swatches</a></li>`)]));
+  const [site, answered, short, counted, inside, asked] = await Promise.all([
+    scanSite(pages), scanSite(pages, { answers: fine }), scanSite(pages, { answers: fine, limits: { pages: 5 } }), scanSite(pages, { usage }),
+    scanSite({ ...pages, "/tickets": empty("Tickets", `<a href="/tickets/merge">Merge</a>`) }), scanSite(swatches),
+  ]);
   assert.equal(site.row("Timesheets").bucket, "idle");
   assert.equal(site.row("Campaigns").bucket, "idle");
   assert.equal(site.row("Emails").bucket, "used");
   assert.deepEqual(site.audit.confirm, ["Service"], "Payroll has a link the scan left closed, and Marketing has a used screen inside");
-  const fine = Object.fromEntries(["/timesheets", "/time-off", "/campaigns", "/landing-pages", "/tickets", "/cases"].map((key) => [key, "fine"]));
-  assert.deepEqual((await scanSite(pages, { answers: fine })).audit.cancel.map((c) => c.what), ["Service"]);
+  assert.deepEqual(answered.audit.cancel.map((c) => c.what), ["Service"]);
+  assert.deepEqual([short.scan.status, short.audit.cancel, short.audit.confirm], ["page-limit", [], []], "an unfinished scan offers nothing");
+  assert.deepEqual(counted.audit.confirm, [], "staff use a screen below one of its pages");
+  assert.deepEqual(inside.audit.confirm, [], "a page inside it has a link the scan left closed");
+  assert.deepEqual([Object.keys(asked.names).length, asked.audit.confirm], [1, []], "a menu entry waits for the admin's word");
 });
 
 test("screens that differ only after a plain # stay apart, and page anchors do not", async () => {

@@ -77,21 +77,27 @@ export async function extractPage(options = {}) {
   const links = [];
   let rowLinks = 0;
   let recentLinks = 0;
+  // Menu entries this reader cannot follow, because they have no address.
+  const unopened = [];
+  const partGroups = [];
   for (const a of all("a[href],area[href]")) {
     if (closest(a, ROW)) { rowLinks += 1; continue; }
     const nav = Boolean(closest(a, NAV));
     const heading = group(a);
     if (RECENTS.test(heading)) { recentLinks += 1; continue; }
+    if (/^\s*(#!?|javascript:.*)?\s*$/i.test(a.getAttribute("href"))) {
+      // "Sales" above its own submenu only folds it. "Pay runs" on its own opens a screen.
+      const inner = a.nextElementSibling?.querySelector?.("a[href]") || a.parentElement?.matches("li") && a.parentElement.querySelectorAll("a[href]").length > 1;
+      if (nav && !inner && !a.matches("[role=tab]")) { unopened.push(label(a)); partGroups.push(heading); }
+      continue;
+    }
     // "#invoices" is a screen of its own in some apps, and a place on this page in others.
     const anchor = a.hash && !/^#!?\//.test(a.hash) && a.hash.length > 1 ? decodeURIComponent(a.hash.slice(1)) : "";
     const route = Boolean(anchor) && !document.getElementById(anchor) && !document.getElementsByName(anchor).length;
     links.push({ href: a.href, text: label(a), area: nav ? "nav" : "main", group: nav ? heading : "", ...(route ? { route } : {}) });
-    if (links.length >= 600) break;
+    if (links.length >= 4000) break;
   }
 
-  // ---- menu entries this reader cannot follow, because they have no address
-  const unopened = [];
-  const partGroups = [];
   for (const el of all("button,[role=button],[role=menuitem],[role=tab],summary,[aria-haspopup],[aria-expanded]")) {
     if (el.matches("a[href]") || !closest(el, NAV) || closest(el, ROW)) continue;
     const panel = el.getAttribute("aria-controls") && document.getElementById(el.getAttribute("aria-controls"));
@@ -142,6 +148,19 @@ export async function extractPage(options = {}) {
   }
   // "3d" in a date column is three days ago.
   const SHORT_AGO = /^\d{1,3} ?(m|mins?|minutes?|h|hrs?|hours?|d|days?|w|wks?|weeks?)$/i;
+  // Every date in a text, because one cell can hold "Created / updated".
+  const DATES = new RegExp([
+    "\\b\\d{4}-\\d{2}-\\d{2}", `\\b${MONTH} \\d{1,2}(?:st|nd|rd|th)?(?:,? \\d{4})?\\b`, `\\b\\d{1,2}(?:st|nd|rd|th)?[ -]${MONTH}(?:,?[ -]\\d{4})?(?![a-z])(?! \\d{1,2}(?:st|nd|rd|th)?\\b)`, DMY.source,
+    "\\b(?:an?|\\d+)\\s*(?:min(?:ute)?s?|m|h(?:ou)?rs?|h|days?|d|wks?|weeks?|w|mo(?:nth)?s?|y(?:ea)?rs?|y)\\s+ago\\b", "\\b(?:just now|today|yesterday)\\b",
+  ].join("|"), "gi");
+  const datesIn = (text) => [text, ...(text.match(DATES) || [])].flatMap((t) => [readDate(t, false), readDate(t, true), SHORT_AGO.test(t) ? now : null]).filter((d) => d !== null && Number.isFinite(d));
+  /** The separate pieces of text in a box, because "Order 8" and "Aug 2" can touch. */
+  function pieces(el) {
+    const out = [];
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode() && out.length < 60) if (walker.currentNode.data.trim()) out.push(clean(walker.currentNode.data, 200));
+    return out;
+  }
   const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 
   // ---- tables: counts and date ranges per column, never cell text
@@ -153,6 +172,9 @@ export async function extractPage(options = {}) {
   const USED = /\b(last (used|run|ran|sent|login|log in|logged in|signed in|sign[- ]?in|active|activity|seen|executed|enrolled|submitted))\b/i;
   const TALLY = /^(# ?(of )?)?(total )?(runs?|views?|uses|times used|executions?|enrolled|enrollments?|sends?|sent|opens?|submissions?|responses?|usage( count)?|sessions?)$/i;
   const NEVER = /^(never|never (run|used|sent|logged in|signed in|opened|viewed)|not (yet )?(run|used))$/i;
+
+  // "Active", "Running": an item that is still at work, however old its date.
+  const LIVE = /^(active|open|opened|running|live|in progress|ongoing|on ?going|on|enabled|published|current|sending|scheduled|recurring|pending|processing|started|approved|on track|to do|new)$/i;
 
   function readTable(table) {
     const native = table.localName === "table";
@@ -166,6 +188,8 @@ export async function extractPage(options = {}) {
     const cellsOf = (row) => (native ? [...row.cells] : [...row.querySelectorAll("[role=gridcell],[role=cell],[role=rowheader]")]);
     const headers = heads.map((cell) => label(cell));
     if (headers.length < 2) return null;
+    // A month calendar is drawn as a table. Its cells are days, not records.
+    if (headers.length >= 5 && headers.filter((h) => /^(sun|mon|tue|wed|thu|fri|sat|[smtwf])([a-z]*)( \d{1,2})?$/i.test(h)).length >= 5) return null;
     // A single cell spanning the table is the "no records yet" message.
     rows = rows.filter((row) => cellsOf(row).length >= Math.max(2, headers.length / 2) && !blankRow(row));
     const samples = rows.filter((row) => /\(sample\b|\bsample (contact|company|deal|record|data)\b|\bdemo (data|record)\b/i.test(row.textContent)).length;
@@ -173,9 +197,9 @@ export async function extractPage(options = {}) {
     const textOf = (cell) => (cell ? cell.querySelector("time[datetime]")?.getAttribute("datetime") || clean(cell.innerText ?? cell.textContent, 60) : "");
     // The newest date anywhere in the list, also a date to come or one under another
     // heading. A list with one of those is not idle.
-    const seen = rows.flatMap((row) => cellsOf(row).map(textOf)).filter((t) => /\d|day|now/i.test(t));
-    const found = seen.flatMap((t) => [readDate(t, false), readDate(t, true), SHORT_AGO.test(t) ? now : null]).filter((d) => d !== null && Number.isFinite(d));
+    const found = rows.flatMap((row) => cellsOf(row).flatMap((cell) => [textOf(cell), ...pieces(cell)])).filter((t) => /\d|day|now/i.test(t)).flatMap(datesIn);
     const freshest = found.length ? isoDay(Math.max(...found)) : null;
+    const live = rows.filter((row) => cellsOf(row).some((cell) => LIVE.test(textOf(cell)) || cell.querySelector("[role=switch][aria-checked=true],input[type=checkbox][role=switch]:checked"))).length;
     // A column of numbers can add up to a "Total" that is not the length of the list.
     const sums = headers.some((_, i) => {
       const texts = rows.map((row) => textOf(cellsOf(row)[i])).filter(Boolean);
@@ -204,17 +228,17 @@ export async function extractPage(options = {}) {
       if (!dates.length && !never && !unread) return;
       const days = [...new Set(dates.map(isoDay))].sort();
       const sort = closest(heads[i], "[aria-sort]")?.getAttribute("aria-sort");
-      const falling = days.length >= 3 && dates.length === rows.length && dates.every((d, n) => n === 0 || d <= dates[n - 1]);
+      const falling = dates.every((d, n) => n === 0 || d <= dates[n - 1]);
       columns.push({
         header, use: lastUsed ? "last-used" : "activity", counted: dates.length, never,
         saidNever: texts.filter((t) => NEVER.test(t)).length,
         unread, latest: dates.length ? isoDay(Math.max(...dates, ...other)) : null,
         newest: days.at(-1) ?? null, oldest: days[0] ?? null, days: days.length,
         stale90: dates.filter((d) => now - d > 90 * DAY).length,
-        newestFirst: sort === "descending" || falling,
+        newestFirst: falling && (sort === "descending" || (days.length >= 3 && dates.length === rows.length)),
       });
     });
-    return { headers: headers.slice(0, 20), rows: rows.length, samples, freshest, columns, total: readTotal(table, rows.length, sums), more: more.next || more.pages > 1 };
+    return { headers: headers.slice(0, 20), rows: rows.length, samples, freshest, live, columns, total: readTotal(table, rows.length, sums), more: more.next || more.pages > 1 };
   }
 
   // ---- "1–25 of 1,204", "116 contacts", "Total: 57"
@@ -267,9 +291,13 @@ export async function extractPage(options = {}) {
     return null;
   }
 
-  const tables = all("table,[role=grid],[role=table],[role=treegrid]")
-    .filter((t) => !closest(up(t) || t, "table,[role=grid],[role=table],[role=treegrid]") && visible(t))
-    .map(readTable).filter(Boolean).slice(0, 6);
+  const TABLE = "table,[role=grid],[role=table],[role=treegrid]";
+  const lists = new Set(); // the tables that were read, and hold rows
+  const tables = all(TABLE).filter((t) => !closest(up(t) || t, TABLE) && visible(t)).slice(0, 12).flatMap((t) => {
+    const found = readTable(t);
+    if (found?.rows) lists.add(t);
+    return found ? [found] : [];
+  });
 
   // ---- what else is on the page
   // A page proves "never used" only when everything on it can be explained. So
@@ -279,13 +307,14 @@ export async function extractPage(options = {}) {
   const main = marked || document.body || document.documentElement;
   const inMenu = (el) => {
     const menu = closest(el, "nav,header,aside,footer,[role=navigation],[role=menubar],[role=banner]");
-    return Boolean(menu) && !closest(menu, "main,[role=main]");
+    // Some apps put the page's title and its filters in a header of their own.
+    return Boolean(menu) && !closest(menu, "main,[role=main]") && !(heading && menu.matches("header") && menu.contains(heading));
   };
   const mainText = clean(main.innerText ?? main.textContent, 4000);
   const pageText = clean(document.body?.innerText ?? "", 4000);
   const rowsShown = tables.reduce((n, t) => n + t.rows, 0);
 
-  const SOME = /\b(my|mine|me|recent|recently|assigned|unassigned|open|opened|closed|active|inactive|unread|today|today's|tomorrow|yesterday|overdue|unpaid|paid|late|pending|drafts?|upcoming|new|archived|deleted|flagged|starred|favou?rites?|completed|cancelled|only)\b/i;
+  const SOME = /\b(my|mine|me|recent|recently|assigned|unassigned|open|opened|closed|active|inactive|unread|today|today's|tomorrow|yesterday|overdue|unpaid|paid|late|pending|drafts?|upcoming|new|archived|deleted|flagged|starred|favou?rites?|completed|cancelled|only|(un)?(solved|resolved|fulfilled|shipped|delivered|processed|sent|approved|matched|billed|invoiced|read)|won|lost|rejected|finished|expired|waiting|awaiting|scheduled|exceptions?|history)\b/i;
   const TIME = /\b(last|past|this|previous|current) (\d+ )?(day|week|month|quarter|year)s?\b|\b(today|yesterday|year to date|[ymq]td)\b/i;
   const DATED = new RegExp(`\\b${MONTH} \\d{1,2}\\b|\\b${MONTH} \\d{4}\\b|\\b\\d{1,2} ${MONTH}\\b|\\b\\d{1,2}[/.-]\\d{1,2}[/.-]\\d{2,4}\\b|\\b\\d{4}-\\d{2}\\b`, "i");
   const narrow = (text) => TIME.test(text) || DATED.test(text);
@@ -321,6 +350,9 @@ export async function extractPage(options = {}) {
   let holds = false; // the page certainly has content
   const CONTROL = "button,[role=button],[role=tab],[role=radio],[role=option],[role=switch],[role=checkbox],summary,[aria-haspopup]";
   const samePage = (a) => { try { return a.localName === "a" && (!/^https?:/.test(a.protocol) || (a.href.split("#")[0] === location.href.split("#")[0] && !/^#!?\/./.test(a.hash))); } catch { return true; } };
+  // "Yet" speaks of the whole past. Without it, "No tasks" can mean that all are done.
+  let ever = false;
+  const EVER = /\byet\b|\bever\b|\bfirst\b|\bget started\b|\b(haven['’]?t|have not|has not|hasn['’]?t) \w+/i;
   /** "No invoices yet" on the invoices page says "whole". "No invoices for today" says "part". */
   function nothing(text) {
     const t = text.replace(/^(sorry|oops|hmm|looks like|it looks like)[,!.]? /i, "").trim();
@@ -328,78 +360,134 @@ export async function extractPage(options = {}) {
     const first = t.split(/[.!?](?:\s|$)/)[0];
     const m = first.match(/^(?:there (?:are|is)(?: currently| still)? )?(?:currently )?(?:no|zero|0)\s+(.+)$/i)
       || first.match(/^(?:you|we) (?:currently )?(?:don['’]t|do not|haven['’]t|have not|have no)(?: yet| currently)?(?: (?:have|created?|added?|sent|made|set up|received|got|get))*\s+(?:any |an? |your first )?(.+)$/i)
+      || first.match(/^(?:your |all )?([\p{L} -]{3,40}?) (?:you \w+ )?will (?:show|appear|be (?:shown|listed))(?: up)? here$/iu)
       || first.match(/^(?:create|add|send|set up|import|make|record) (?:your|an?|the) (?:very )?(first .+|.+ to get started)$/i);
     if (!m) return null;
-    const [noun, ...tail] = m[1].replace(/^first /i, "").replace(/ to get started$/i, "").split(/\s+(?=(?:yet|found|available|here|exists?|to (?:show|display|see|view|list)|at (?:this|the)|right now|currently|were|was|have|has|match\w*|with|for|in|on|from|that|which|assigned|due|created|added|recorded|sent|planned|scheduled)\b)/i);
+    const [noun, ...tail] = m[1].replace(/^first /i, "").replace(/ to get started$/i, "").split(/\s+(?=(?:yet|found|available|here|exists?|to (?:show|display|see|view|list)|at (?:this|the)|right now|currently|were|was|have|has|match\w*|with|for|in|on|from|that|which|assigned|due|created|added|recorded|sent|planned|scheduled|awaiting|waiting|pending|needing|requiring|ready|left|remaining|outstanding|to \w+)\b)/i);
     const words = noun.match(/[\p{L}\p{N}'-]+/gu) || [];
     if (!words.length || words.length > 5) return null;
-    if (tail.some((part) => !/^(yet|found|available|here|exists?|to (show|display|see|view|list)|at (this|the) (time|moment)|right now|currently|were|was|have|has|(been |were )*(created|added|recorded|found|sent)( yet)?)$/i.test(part))) return "part";
+    if (tail.some((part) => !/^(yet|found|available|here|exists?|to (show|display|see|view|list)|at (this|the) (time|moment)|right now|currently|were|was|have|has|(been |were )*(created|added|recorded|found|sent)( yet)?|in (the |this )?(table|list|grid))$/i.test(part))) return "part";
     const head = stem(words.at(-1));
     if (!names.has(head) && !GENERIC.has(head)) return null;
     return SOME.test(noun) && !names.has(stem((noun.match(SOME) || [""])[0])) ? "part" : "whole";
   }
-  const PAGER = /^(page )?[01]?( ?(of|\/) ?[01])?$|^\d+ ?(rows|items|entries|results)? ?(per|\/) ?page:?$|^(rows|items|results|entries|records) per page:?$|^(show|showing|entries)( \d+)?( entries)?:?$/i;
+  const PAGER = /^(page )?[01]?( ?(of|\/) ?[01])?$|^(rows|items|results|entries|records) per page:? \d+$|^total:?$|^[^\d]{0,24}(?<!\d)0+([.,]0+)?(?![\d.,]*\d)[^\d]{0,24}$|^\d+ ?(rows|items|entries|results)? ?(per|\/) ?page:?$|^(rows|items|results|entries|records) per page:?$|^(show|showing|entries)( \d+)?( entries)?:?$/i;
   // "Vendors you add will show up here" explains an empty page. "Your invoice was paid" is news.
   const GUIDE = /^(when|once|as soon as|use|create|add|start|set up|import|connect|invite|try|learn|read|see|get|keep|track|manage|organi[sz]e|turn|build|send|share|collect|save|here you)\b|\byou(['’]ll| can| could)\b|\bwill (appear|show|be (listed|shown))\b|^need help/i;
   const TRIAL = /\btrial\b.*\b(ends?|expires?|left|remaining|over)\b|\b(left|remaining|free|your)\b.*\btrial\b/i;
   const LOCK = /\b(upgrade (to|your plan)|not (included|available) (in|on) your (current )?plan|unlock (this|with)|start (your |a )?free trial|available on (the )?\w+ plans?)\b/i;
+  // A sentence about the page, such as "Invoices help you get paid faster." It must not tell the reader to look elsewhere.
+  const ELSEWHERE = /\b(search\w*|filters?|criteria|select\w*|choose|pick|enter|type|above|below|left|right|top|view|another|other|switch|open|closed|completed|archived?)\b/i;
+  const prose = (text) => /^\p{Lu}[^\d:]*[.!]$/u.test(text) && text.split(" ").length > 3 && !ELSEWHERE.test(text);
+  // The page tried to load something and could not, so an empty list says nothing.
+  const FAILED = /\b(could ?n['’o]?t|can(['’]?t|not| not)|unable to|failed( to)?|problem|trouble|error)\b.{0,30}\b(load\w*|fetch\w*|get|retriev\w*|display\w*|show\w*|connect\w*|reach\w*)\b|\b(load|fetch|connection|network|server|request)\w* (error|failed|problem|timed? ?out)\b|\b(something|an error) (went wrong|occurred|happened)\b|\btry again\b|\btemporarily unavailable\b|\btoo many requests\b/i;
   const own = (text) => stems(text).length > 0 && stems(text).every((word) => names.has(word)) && !/\d/.test(text);
 
   const said = new Set();
   const blocks = [];
   let lock = null;
+  let failed = false;
+  // "6 tickets" or "1–25 of 57" beside a list only says how long it is.
+  const LENGTH = /^(showing |viewing |displaying )?[\d,.]+ ?(-|–|—|to) ?[\d,.]+ of (about |over )?[\d,.]+\+?( \p{L}+){0,3}$/iu;
+  const length = (text) => LENGTH.test(text) || (/^((showing|viewing|displaying|all|total|count):? ?)*[\d,.]+\+?( \p{L}+){0,3}$/iu.test(text) && stems(text).filter((word) => !/^(showing|viewing|displaying|all|count)$/.test(word)).every((word) => counted.has(word)));
+  // Text that is not a control, joined to the smallest box that holds it.
+  const SKIP = `${CONTROL},select,option,textarea,[role=menu],[role=listbox],[role=combobox],[role=menuitem],thead,[role=columnheader],tfoot,caption,script,style,template,noscript`;
+  const texts = new Map();
+  const inside = all("*", main);
+  for (const el of new Set([main, ...inside, ...all("*", document.body || main)])) {
+    const text = [...el.childNodes].filter((node) => node.nodeType === 3).map((node) => node.data).join(" ").trim();
+    if (!text || closest(el, SKIP) || lists.has(closest(el, TABLE)) || !visible(el)) continue;
+    const link = closest(el, "a[href]");
+    // Plain links are judged by their address. A card that is a link shows a record.
+    if (link && link.children.length < 2) continue;
+    const field = closest(el, "label");
+    if (field && (field.control || field.querySelector("input,select,textarea"))) continue;
+    let box = el;
+    while (box !== main && up(box) && getComputedStyle(box).display === "inline") box = up(box);
+    texts.set(box, clean(`${texts.get(box) || ""} ${text}`, 300));
+    if (texts.size > 400) break;
+  }
+  if (texts.size > 400) holds = true;
+  for (const [box, text] of texts) {
+    if (FAILED.test(text)) failed = true;
+    if (inMenu(box)) continue;
+    const verdict = nothing(text);
+    if (verdict) said.add(verdict);
+    if (verdict === "whole" && EVER.test(text)) ever = true;
+    if (verdict === "whole" && panelOf(box)) panels.add(panelOf(box));
+  }
+  let sentences = 0;
+  let around = 0;
+  for (const [box, text] of texts) {
+    if (!/\p{L}|\p{N}/u.test(text) || box === heading || heading?.contains(box)) continue;
+    // In a menu or a side column, only something that counts or shows records matters.
+    // Its numbers change from page to page, so they are left out of the code.
+    if (inMenu(box)) { if (/\d/.test(text) || /\S\s*\n\s*\S/.test(closest(box, "a[href]")?.innerText || "")) blocks.push(text.replace(/\d[\d,.:]*/g, "0")); continue; }
+    if (nothing(text)) continue;
+    if (LOCK.test(text)) { lock ??= text; continue; }
+    if (PAGER.test(text) || FACET.test(text.replace(/:$/, "")) || own(text) || TRIAL.test(text) || (rowsShown > 0 && length(text))) continue;
+    if (GUIDE.test(text) && !/[\d:]/.test(text) && text.split(" ").length > 3 && !/\b(search\w*|filters?|criteria|select|choose|above|below|left|right|another)\b/i.test(text)) continue;
+    if (inPanel(box) && !/\b(filters?|criteria|above|below)\b/i.test(text)) continue;
+    if (prose(text) && (sentences += 1) <= 3) continue;
+    blocks.push(text);
+    around += 1;
+  }
+  const large = (el) => { const r = el.getBoundingClientRect(); return r.width >= 150 && r.height >= 80 && visible(el) && !inMenu(el); };
+  const sealed = (frame) => { try { return !frame.contentDocument; } catch { return true; } };
+  if (inside.some((el) => /^(canvas|video|object|embed)$/.test(el.localName) && large(el)) || inside.some((el) => el.localName === "iframe" && large(el) && sealed(el))
+    || inside.some((el) => el.localName === "svg" && el.querySelectorAll("text").length > 2 && large(el)) || inside.filter((el) => el.localName === "img" && large(el)).length > 3) holds = true;
   if (!rowsShown) {
-    // Text that is not a control, joined to the smallest box that holds it.
-    const SKIP = `${CONTROL},select,option,textarea,[role=menu],[role=listbox],[role=combobox],[role=menuitem],thead,[role=columnheader],script,style,template,noscript`;
-    const texts = new Map();
-    const inside = all("*", main);
-    for (const el of [main, ...inside]) {
-      const text = [...el.childNodes].filter((node) => node.nodeType === 3).map((node) => node.data).join(" ").trim();
-      if (!text || closest(el, SKIP) || inMenu(el) || !visible(el)) continue;
-      const link = closest(el, "a[href]");
-      // Plain links are judged by their address. A card that is a link shows a record.
-      if (link && link.children.length < 2) continue;
-      const field = closest(el, "label");
-      if (field && (field.control || field.querySelector("input,select,textarea"))) continue;
-      let box = el;
-      while (box !== main && up(box) && getComputedStyle(box).display === "inline") box = up(box);
-      texts.set(box, clean(`${texts.get(box) || ""} ${text}`, 300));
-      if (texts.size > 300) break;
-    }
-    if (texts.size > 300) holds = true;
-    for (const [box, text] of texts) {
-      const verdict = nothing(text);
-      if (verdict) said.add(verdict);
-      if (verdict === "whole" && panelOf(box)) panels.add(panelOf(box));
-    }
-    for (const [box, text] of texts) {
-      if (!/\p{L}|\p{N}/u.test(text) || box === heading || heading?.contains(box)) continue;
-      if (nothing(text)) continue;
-      if (LOCK.test(text)) { lock ??= text; continue; }
-      if (PAGER.test(text) || FACET.test(text.replace(/:$/, "")) || own(text) || TRIAL.test(text) || (GUIDE.test(text) && !/[\d:]/.test(text) && text.split(" ").length > 3) || inPanel(box)) continue;
-      blocks.push(text);
-    }
-    const large = (el) => { const r = el.getBoundingClientRect(); return r.width >= 150 && r.height >= 80 && visible(el) && !inMenu(el); };
-    const sealed = (frame) => { try { return !frame.contentDocument; } catch { return true; } };
-    if (inside.some((el) => /^(canvas|video|object|embed)$/.test(el.localName) && large(el)) || inside.some((el) => el.localName === "iframe" && large(el) && sealed(el))
-      || inside.some((el) => el.localName === "svg" && el.querySelectorAll("text").length > 2 && large(el)) || inside.filter((el) => el.localName === "img" && large(el)).length > 3) holds = true;
     if (tables.some((t) => t.total?.value === 0)) said.add("whole");
     if (tables.some((t) => t.total?.value)) holds = true;
-  } else {
-    // Cards beside a list: the list does not speak for them.
-    const kindOf = (el) => el.localName + "." + (el.getAttribute("class") || "");
-    holds ||= [main, ...all("*", main)].some((parent) => {
-      if (inMenu(parent) || closest(parent, `table,[role=grid],[role=table],[role=treegrid],${CONTROL},[role=tablist],[role=toolbar],[role=listbox],form,select,svg`)) return false;
-      const kinds = {};
-      for (const child of parent.children) if (/^(div|li|article|section)$/.test(child.localName) && child.children.length > 1 && !child.querySelector("table,input,select,button,[role=grid]") && child.textContent.trim() && visible(child)) kinds[kindOf(child)] = (kinds[kindOf(child)] || 0) + 1;
-      return Object.values(kinds).some((n) => n > 2);
-    });
   }
+
+  // ---- a list drawn with plain boxes: many alike, each with a date
+  // It can show that a feature is used. It never proves the opposite.
+  if (!rowsShown && !said.size) {
+    const kindOf = (el) => el.localName + "." + (el.getAttribute("class") || "");
+    for (const parent of [main, ...inside]) {
+      if (parent.children.length < 5 || inMenu(parent) || closest(parent, `${TABLE},${CONTROL},[role=tablist],[role=toolbar],[role=listbox],form,select,svg`)) continue;
+      const kinds = new Map();
+      for (const child of parent.children) if (/^(div|li|article|section|a)$/.test(child.localName) && visible(child)) kinds.set(kindOf(child), [...(kinds.get(kindOf(child)) || []), child]);
+      const alike = [...kinds.values()].sort((one, two) => two.length - one.length)[0] || [];
+      if (/\b(news|updates?|announcements?|activity|tips|blog|articles?|releases?)\b|what['’]s new/i.test(`${group(parent)} ${parent.getAttribute("class") || ""}`)) continue;
+      const days = alike.map((child) => pieces(child).flatMap(datesIn).filter((d) => d <= now + DAY)).filter((found) => found.length).map((found) => isoDay(Math.max(...found)));
+      if (alike.length < 5 || days.length < alike.length * 0.8) continue;
+      const sorted = [...new Set(days)].sort();
+      tables.push({
+        headers: [], rows: alike.length, samples: 0, freshest: sorted.at(-1), live: 0, total: readTotal(parent, alike.length, false), more: more.next || more.pages > 1,
+        columns: [{ header: "Date", use: "activity", counted: days.length, never: 0, saidNever: 0, unread: 0, latest: sorted.at(-1), newest: sorted.at(-1), oldest: sorted[0], days: sorted.length, stale90: 0, newestFirst: days.length >= 3 && days.every((d, n) => n === 0 || d <= days[n - 1]) }],
+      });
+      holds = true;
+      break;
+    }
+  }
+
+  // The same address with another query is another view of this list: "/orders?status=fulfilled".
+  const DRAWN = /^(sort.*|order(_?by)?|dir|direction|page|p|per_?page|limit|offset|cursor|start|lang.*|locale|theme|layout|display|ref|utm_.*|return.*|redirect.*)$/i;
+  function otherView(a) {
+    let to; try { to = new URL(a.href); } catch { return false; }
+    if (to.origin !== location.origin || to.pathname.replace(/\/$/, "") !== location.pathname.replace(/\/$/, "") || to.search === location.search) return false;
+    return [...to.searchParams].some(([name, value]) => value && !DRAWN.test(name) && new URLSearchParams(location.search).get(name) !== value);
+  }
+  const CURRENT = ".active,.selected,.is-active,.current";
+  const PLACE = /\b(locations?|sites?|branch(es)?|stores?|region|subsidiary|entity|fiscal (year|period))\b/i;
+  const PICKED = /^(location|site|branch|store|region|subsidiary|entity|fiscal (year|period))\s*:\s*/i;
   for (const el of all(`${CONTROL},a[href],${chosen},.active,.selected,.is-active`)) {
     if (closest(el, ROW) || closest(el, "thead,[role=columnheader]") || !visible(el)) continue;
     const text = label(el);
     const outside = inMenu(el);
     if (el.matches("a[href],button,[role=button],[role=tab]") && !outside && filled(text)) holds = true;
+    // A link to "Fulfilled" or "Closed" says that this page holds the rest. The scanner drops those in the app's own menu.
+    if (el.matches("a[href]") && !samePage(el) && !tool(text)) {
+      const current = el.matches(`${chosen},${CURRENT}`) || el.parentElement?.matches(`li:is(${CURRENT})`);
+      if (otherView(el) ? !(current && whole(text)) : text.length <= 40 && (SOME.test(text) || narrow(text)) && !own(text)) { loose.push(text); continue; }
+    }
+    // A location or period picker narrows every list, wherever it sits.
+    const shown = clean(el.innerText || el.value || text);
+    if (el.matches("[role=combobox],[aria-haspopup=listbox]") || PICKED.test(shown)) {
+      if (PLACE.test(`${purpose(el)} ${shown}`) && !own(shown) && !tool(shown) && !whole(shown.replace(PICKED, "")) && !/^(change|switch|manage)\b/i.test(shown)) { hard.push("a picker limits it to one part of the company"); continue; }
+    }
     if (/^(clear|reset|remove) (all )?filters?|^clear all$|\bfilters?\s*\(?[1-9]\d*\)?|\b[1-9]\d* (active )?filters?\b/i.test(text)) hard.push("a filter is on");
     else if (TIME.test(text) && text.length <= 40 && /^((date|created|period|status|owner|view|show)\s*:?\s*)?(last|past|this|previous|current|today|yesterday|year|[ymq]td)\b/i.test(text)) hard.push("the list covers part of the records");
     else if (new RegExp(`${DATED.source}.*(-|–|—|to|until).*(${DATED.source}|\\d)`, "i").test(text) && text.length <= 60 && !el.matches("a[href]:not([role])")) hard.push("a date range is set");
@@ -415,7 +503,7 @@ export async function extractPage(options = {}) {
       if (text.length <= 30 && !whole(text) && (SOME.test(text) || narrow(text))) hard.push("a saved view is on");
     } else if (state === null && el.matches("[role=combobox],input,select")) {
       continue;
-    } else if ((el.matches(CONTROL) ? state === null : samePage(el)) && !inPanel(el) && !whole(text) && !tool(text)) {
+    } else if ((el.matches(CONTROL) ? state === null : samePage(el)) && (!inPanel(el) || SOME.test(text)) && !whole(text) && !tool(text)) {
       if (el.matches("a[href]") && links.length && links.some((l) => l.area === "nav" && l.text === text)) continue;
       loose.push(text);
     }
@@ -425,21 +513,29 @@ export async function extractPage(options = {}) {
     if (NEUTRAL.test(purpose(el)) || whole(text)) continue;
     if (SOME.test(text) || narrow(text) || (el.localName === "select" && el.selectedIndex > 0)) hard.push("a filter is on"); else loose.push(text);
   }
-  // A location or period picker can sit in the app's top bar and still narrow every list.
-  const PLACE = /\b(locations?|sites?|branch(es)?|stores?|region|subsidiary|entity|fiscal (year|period))\b/i;
   for (const el of all("header select,nav select,aside select,header [role=combobox],nav [role=combobox],aside [role=combobox]").filter((c) => visible(c) && inMenu(c))) {
-    if (PLACE.test(purpose(el)) && !whole(el.localName === "select" ? el.selectedOptions[0]?.textContent : el.value || el.innerText)) hard.push("a picker at the top limits it to one part of the company");
+    if (PLACE.test(purpose(el)) && !whole(el.localName === "select" ? el.selectedOptions[0]?.textContent : el.value || el.innerText)) hard.push("a picker limits it to one part of the company");
   }
+  // Some screens show nothing until the reader has searched.
+  const presses = (pattern) => all("button,[role=button],input[type=submit]").some((el) => visible(el) && !inMenu(el) && pattern.test(label(el)));
+  const go = presses(/^(search|find|go|apply|run( report)?|show|display|view|submit|retrieve|get)( \w+)?$/i);
+  const asks = (el) => clean(`${purpose(el)} ${el.placeholder || ""}`);
+  const fields = all("input:not([type]),input[type=text],input[type=number],input[type=tel],input[type=email],textarea").filter((i) => visible(i) && !inMenu(i) && !closest(i, ROW) && !closest(i, "thead") && !i.matches("[role=combobox]") && !NEUTRAL.test(asks(i)) && !/\b(search|filter|find|keywords?|quick|add|new|create|invite)\b/i.test(asks(i)));
+  if (fields.length || (go && all("select,[role=combobox]").some((c) => visible(c) && !inMenu(c) && !closest(c, ROW) && !NEUTRAL.test(purpose(c))))) hard.push("the page has fields to fill in, and may show nothing until then");
+  else if (!ever && presses(/^(search|find|go)( \w+)?$/i)) hard.push("the page may show nothing until someone searches");
   for (const el of all("input").filter((i) => visible(i) && !inMenu(i) && !closest(i, ROW) && !closest(i, "thead") && !i.matches("[role=combobox]"))) {
     if (NEUTRAL.test(purpose(el))) continue;
     if (/^(checkbox|radio)$/.test(el.type)) {
       const text = clean(el.closest("label")?.textContent || purpose(el));
       if (el.checked && !whole(text)) hard.push("part of the list may be hidden");
+      // "☐ Call the landlord" is a task, not a filter.
+      else if (!el.checked && text.split(" ").length > 2 && !/\b(show|hide|only|include|select|all|remember|enable|allow)\b/i.test(text)) loose.push(text);
     } else if (/^(date|month|week|datetime-local|time)$/.test(el.type)) { if (el.value) hard.push("a date range is set"); }
     else if (/^(text|search|number|tel|email|url)$/.test(el.type) && el.value.trim() && !whole(el.value)) hard.push("a filter or search box is filled in");
   }
   if (all("[class*=chip i],[class*=token i],[class*=pill i]").some((el) => visible(el) && !inMenu(el) && !closest(el, ROW) && /[✕✖×⨯]\s*$/.test(el.textContent))) hard.push("a filter is on");
   if (/\bfiltered from [\d,]+/i.test(mainText)) hard.push("a filter is on");
+  if (/\bno match(es|ing)?\b|\bno \w+( \w+)? match(es|ed|ing)?\b/i.test(mainText)) hard.push("the page says nothing matches the current view");
   if (heading && (SOME.test(label(heading)) || narrow(label(heading)))) hard.push("its heading says it shows part of a list");
   if (/\b(match|matching) (your|the|these|this) (search|filters?|criteria|view)\b|\btry (adjusting|changing|removing|a different)\b/i.test(mainText)) hard.push("the page says nothing matches the current view");
   if (/\bviewed\b.{0,40}\brecently\b|\brecently viewed\b/i.test(mainText) && !rowsShown) hard.push("it shows only what you viewed recently");
@@ -448,7 +544,13 @@ export async function extractPage(options = {}) {
   const filtered = hard[0] || null;
   const empty = !rowsShown && !holds && said.has("whole") && !said.has("part");
   const content = holds;
-  const codes = (list) => [...new Set(list.map(code))].slice(0, 60);
+  const codes = (list) => [...new Set(list.map(code))].slice(0, 80);
+  // An app can hide that its own data request was refused behind an empty list. One
+  // that fails on every page, such as a usage counter, is dropped with the frame.
+  const site = location.hostname.split(".").slice(-2).join(".");
+  const refused = performance.getEntriesByType("resource").filter((entry) => /^(fetch|xmlhttprequest)$/.test(entry.initiatorType) && entry.responseStatus >= 400 && entry.responseStatus !== 404)
+    .flatMap((entry) => { try { const u = new URL(entry.name); return u.hostname.endsWith(site) ? [{ path: u.pathname.replace(/\d+/g, "0"), status: entry.responseStatus }] : []; } catch { return []; } });
+  const failures = refused.map(({ path }) => (/graphql|rpc|quer(y|ies)|batch|\/api\/?$/i.test(path) ? `${path} ${location.pathname}` : path));
 
   // ---- sign-in pages, refusals, and pages outside the plan
   const NOT_APP = /privacy|terms|legal|cookie|help|support|contact|status|language|forgot|reset|password|register|create|(sign|log) ?(up|in|on)/i;
@@ -458,7 +560,7 @@ export async function extractPage(options = {}) {
   const login = (passwords.length === 1 && !/new-password/.test(passwords[0].autocomplete) && appLinks < (asksToSignIn ? 5 : 3))
     || (/\/(login|log-in|signin|sign-in|sso|authenticate)(\/|$)/i.test(location.pathname) && all("form input").length > 0 && !rowsShown && appLinks < 3);
   const denied = pageText.length < 1500 && /\b(access denied|not authori[sz]ed|unauthori[sz]ed|forbidden|(don't|do not) have (the )?(permission|access)|insufficient (permission|privilege)s?|no permission)\b/i.test(pageText);
-  const locked = !rowsShown && !holds && !said.size && Boolean(lock) && blocks.length < 4;
+  const locked = !rowsShown && !holds && !said.size && Boolean(lock) && around < 4;
   // The small reCAPTCHA badge sits on ordinary pages. A real check fills a page that has no menu.
   const captcha = appLinks < 3 && all("iframe[src*=captcha],iframe[src*='challenges.cloudflare'],[class*=captcha]").some((el) => !closest(el, ".grecaptcha-badge") && visible(el));
 
@@ -493,8 +595,8 @@ export async function extractPage(options = {}) {
     actions: [...new Set(actions)].slice(0, 30),
     fields: all("input:not([type=hidden]):not([type=checkbox]):not([type=radio]),select,textarea").filter((el) => closest(el, "form,main,[role=main]") && !closest(el, NAV) && visible(el)).length,
     switches: all("input[type=checkbox],[role=switch]").filter((el) => !closest(el, ROW) && visible(el)).length,
-    tables, content, empty, filtered, seats: seats.slice(0, 5),
-    blocks: codes(blocks), controls: codes(loose), lock: lock && code(lock),
+    tables, content, empty, ever, failed, failures: codes(failures), slowed: refused.some(({ status }) => status === 429), filtered, seats: seats.slice(0, 5),
+    blocks: codes(blocks), controls: codes(loose.map((text) => text.replace(/\d[\d,.]*/g, "0"))), lock: lock && code(lock),
   };
 }
 
@@ -511,6 +613,7 @@ export function mergeFrames(frames, belongs = () => true) {
     title: top.title || inner.find((frame) => frame.title)?.title || "",
     denied: pages.some((p) => p.denied), locked: pages.some((p) => p.locked), captcha: pages.some((p) => p.captcha),
     content: pages.some((p) => p.content), empty: !pages.some((p) => p.content) && pages.some((p) => p.empty), settled: pages.every((p) => p.settled),
+    ever: pages.some((p) => p.ever), failed: pages.some((p) => p.failed), slowed: pages.some((p) => p.slowed), failures: flat("failures"),
     filtered: pages.map((p) => p.filtered).find(Boolean) || null,
     links: flat("links"), unopened: flat("unopened"), partGroups: flat("partGroups"), blocks: flat("blocks"), controls: flat("controls"), lock: pages.map((p) => p.lock).find(Boolean) || null, actions: flat("actions"), tables: flat("tables"), seats: flat("seats"),
     rowLinks: pages.reduce((n, p) => n + p.rowLinks, 0),
@@ -518,11 +621,15 @@ export function mergeFrames(frames, belongs = () => true) {
   };
 }
 
-/** Read a page, and look again a little later when it seemed to have nothing on it. */
-export async function readCarefully(read, waitMs = 3000) {
+/**
+ * Read a page, and look again a little later when it seemed to have nothing on it.
+ * Some apps say "nothing here" until their data arrives, so an empty list waits longest.
+ */
+export async function readCarefully(read, { waitMs = 3000, emptyMs = 6500 } = {}) {
   const first = await read();
-  const thin = first && !first.login && (first.empty || !first.settled || !first.links.length || first.tables.some((t) => !t.rows));
-  if (!thin) return first;
-  await new Promise((resolve) => setTimeout(resolve, waitMs));
+  if (!first || first.login) return first;
+  const bare = first.empty || first.tables.some((t) => !t.rows);
+  if (!bare && first.settled && first.links.length) return first;
+  await new Promise((resolve) => setTimeout(resolve, bare ? emptyMs : waitMs));
   return (await read()) || first;
 }

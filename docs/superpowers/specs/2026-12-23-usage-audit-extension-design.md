@@ -50,12 +50,14 @@ the paid review.
 addresses, and never clicks. Addresses that look like log out, delete, export,
 send, and similar are listed, not opened. Chrome blocks PUT, PATCH, and DELETE
 requests from that tab, and from the app's own background worker, for as long as
-the scan runs, and stops blocking them when the panel closes. Single records are never opened. The scan
-stops at a sign-in page, and after two refusals in a row.
+the scan runs and its tab closes, and stops blocking them after that or when the
+panel closes. Single records are never opened. The scan stops at a sign-in page,
+and after two refusals in a row.
 
 **Names.** A menu name with a word that is not on the public list could be a
 person's or a customer's. It is shown to the admin and kept only if they say it is
-a feature. Unlisted words in saved addresses are replaced by a code.
+a feature. Unlisted words in saved page addresses are replaced by a code. The app's
+own web address is kept as it is, except in the text for Claude.
 
 **Evidence.**
 
@@ -66,8 +68,9 @@ a feature. Unlisted words in saved addresses are replaced by a code.
   counter shows zero; or an unfiltered data list is empty and the admin says
   the company has used the app for at least a year.
 - Idle needs proof, and doubt goes the other way: a filter, a control or text the
-  scan cannot explain, a second list, an unreadable date, or a list without a
-  clear end all give "not yet known". Old dates alone never make a list of
+  scan cannot explain, a second list, an unreadable date, a failed request, a
+  screen that waits for a search, a work queue, or a list without a clear end all
+  give "not yet known". Old dates alone never make a list of
   people, products, or contracts idle.
 - Recorded use gives a cadence from distinct active days over the window. No
   recorded use stays "not yet known".
@@ -82,8 +85,9 @@ file carries a role and a random code, not a name, and recording ends by itself.
 target: keep a system of record, small app, automation, or Claude skill.
 Whether work would stop without a feature is a person's answer, taken in the
 report. Cancel candidates are modules where every screen is idle and the admin
-has answered that work would be fine without each one. A module with a link left
-closed, or with a used page inside it, is not a candidate.
+has answered that work would be fine without each one. The scan must be finished.
+A module with a link left closed or not followed, a name not yet checked, or a used
+page inside it is not a candidate.
 
 **Claude.** Optional. It drafts the written plan from the aggregate only, after
 the exact text is shown. Copy-to-clipboard works without a key. A key, if

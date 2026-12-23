@@ -3,6 +3,7 @@
 import { TARGETS } from "./jobs.js";
 import { ANSWERS } from "./evidence.js";
 import { NO_NAME } from "./classify.js";
+import { leftClosed } from "./scanner.js";
 
 export const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const day = (iso) => new Date(iso.length === 10 ? iso + "T00:00:00Z" : iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", ...(iso.length === 10 ? { timeZone: "UTC" } : {}) });
@@ -67,7 +68,7 @@ function named(items) {
 
 function limits(audit, scan, usage) {
   const out = [];
-  const reasons = Object.entries(scan.skipped).filter(([reason, items]) => SKIPPED[reason] && items.length).map(([reason, items]) => plural(items.length, ...SKIPPED[reason]));
+  const reasons = Object.entries(scan.skipped).filter(([reason, items]) => SKIPPED[reason] && items.length).map(([reason, items]) => plural(leftClosed(items).length, ...SKIPPED[reason]));
   if (scan.status !== "done") out.push(`The scan did not finish: ${STATUS[scan.status]?.[0] || scan.status}`);
   if (scan.unopened.length) out.push(`Some menus open only with a click, so the scan did not open them: ${scan.unopened.slice(0, 12).join(", ")}. Open one yourself, then use “Add the page I'm on”.`);
   const over = Object.values(scan.over || {});
@@ -75,14 +76,17 @@ function limits(audit, scan, usage) {
   const lost = Object.values(scan.lost || {});
   if (lost.length) out.push(`${plural(lost.length, "link")} found before Chrome was closed could not be found again${named(lost)}.`);
   const asked = Object.keys(scan.asked || {}).length;
-  if (asked) out.push(`${plural(asked, "menu entry", "menu entries")} ${asked === 1 ? "was" : "were"} not opened, because the name could be a feature or a customer. You can say which in the side panel.`);
+  if (asked) out.push(`${plural(asked, "menu entry", "menu entries")} ${asked === 1 ? "was" : "were"} not opened, because the name could be a feature or a customer. Say which in the side panel. If it shows no names, press “Find the names again”.`);
   if (scan.recordLinks) out.push(`${plural(scan.recordLinks, "link")} to single records, such as one customer, ${scan.recordLinks === 1 ? "was" : "were"} not opened.`);
   const unnamed = audit.rows.filter((r) => r.name === NO_NAME).length;
-  if (unnamed) out.push(`${plural(unnamed, "screen")} ${unnamed === 1 ? "has" : "have"} no name here, because the menu name could be a person's or a customer's. You can name ${unnamed === 1 ? "it" : "them"} in the side panel.`);
+  if (unnamed) out.push(`${plural(unnamed, "screen")} ${unnamed === 1 ? "has" : "have"} no name here, because the menu name could be a person's or a customer's. You can name ${unnamed === 1 ? "it" : "them"} in the side panel. If it shows no names, press “Find the names again”.`);
   if (reasons.length) out.push(`Left closed on purpose: ${reasons.join(", ")}.`);
   // A real feature can have a name like "Refund requests", so the admin gets to see them.
   const acted = [...new Set((scan.skipped["changes-data"] || []).map((item) => item.label))].filter((label) => label && !label.includes("…"));
   if (acted.length) out.push(`These links sound as if opening them would change something, so the scan did not: ${acted.slice(0, 12).join(", ")}${acted.length > 12 ? ` and ${acted.length - 12} more` : ""}. If one is a normal screen, open it yourself and use “Add the page I'm on”.`);
+  const away = [...new Set((scan.skipped["leaves-the-app"] || []).map((item) => item.label))].filter((label) => label && label !== NO_NAME && !label.includes("…"));
+  if (away.length) out.push(`These open on another site, which the scan did not follow: ${away.slice(0, 12).join(", ")}${away.length > 12 ? ` and ${away.length - 12} more` : ""}.`);
+  if (audit.counts.idle) out.push("“Idle” means that the scan looked at the whole list and saw no recent work. It cannot see why. Ask the people who would use a feature before you drop it.");
   if (!scan.since) out.push("Nobody confirmed that the company has used the app for over a year, so an empty list is “not yet known” and never “never used”.");
   out.push(usage ? `The counts cover ${plural(usage.people, "person", "people")} from ${day(usage.from)} to ${day(usage.to)}. Work done by others, or at other times of year, is missing.` : "Nobody's daily use was counted. Lists and dates show what was done, not who does it or how.");
   out.push("The scan saw what the signed-in account can see. Work done through an API or another system does not show here.");
@@ -103,12 +107,12 @@ export function renderReport({ audit, scan, usage = null, plan = null, offer = n
   ];
   return `<header><h1>${esc(scan.scope.label)}: what is used, and what could replace it</h1>
     <p class="sub">Scanned ${day(scan.startedAt)}, ${plural(scan.opened, "page")} opened${usage ? `. ${plural(usage.people, "person", "people")} counted, ${day(usage.from)} to ${day(usage.to)}` : ""}.</p>${stopped}</header>
-  <div class="tiles">${tile("used", counts.used, "Used", "evidence of real use")}${tile("idle", counts.idle, "Idle", "never used, or quiet for a year")}${tile("unknown", counts.unknown, "Not yet known", "no proof either way")}${tile("jobs", audit.jobs.length, audit.jobs.length === 1 ? "Whole job" : "Whole jobs", "to replace end to end")}</div>
+  <div class="tiles">${tile("used", counts.used, "Used", "evidence of real use")}${tile("idle", counts.idle, "Idle", "no use seen, or quiet for a year")}${tile("unknown", counts.unknown, "Not yet known", "no proof either way")}${tile("jobs", audit.jobs.length, audit.jobs.length === 1 ? "Whole job" : "Whole jobs", "to replace end to end")}</div>
   ${save.length ? `<section><h2>Could stop paying for</h2><ul>${save.join("")}</ul><p class="sub">Check your contract for notice periods first.</p></section>` : ""}
   ${audit.jobs.length ? `<section><h2>What should replace it</h2><p class="sub">Each card is one whole job, start to finish. Only used features are rebuilt.</p>${audit.jobs.map(jobCard).join("")}</section>` : ""}
   ${planCard(plan)}
   ${by("used").length ? `<section><h2><span class="mark used">✓</span> Used</h2><p class="sub">Say whether work would stop without each one. That decides what the replacement must do.</p>${table(by("used"), { question: "Would work stop?", interactive, often: true })}</section>` : ""}
-  ${by("idle").length ? `<section><h2><span class="mark idle">–</span> Idle</h2><p class="sub">Never used, or nothing new for 13 months.</p>${table(by("idle"), { question: "Would work stop?", interactive })}</section>` : ""}
+  ${by("idle").length ? `<section><h2><span class="mark idle">–</span> Idle</h2><p class="sub">The scan saw no use at all, or nothing new for 13 months. Ask someone who would know, then answer here.</p>${table(by("idle"), { question: "Would work stop?", interactive })}</section>` : ""}
   ${by("unknown").length ? `<section><h2><span class="mark unknown">?</span> Not yet known</h2><p class="sub">These are not called unused. Counting real use for a few weeks settles most of them.</p>${table(by("unknown"), {})}</section>` : ""}
   ${by("not-in-plan").length ? `<section><h2>Not in your plan</h2><p>${esc(by("not-in-plan").map((r) => r.name).join(", "))}</p></section>` : ""}
   ${by("settings").length ? `<section><h2>Settings screens found</h2><p>${esc(by("settings").map((r) => r.name).join(", "))}</p>${audit.logs.length ? `<p class="sub">Logs that could show more: ${esc(audit.logs.join(", "))}.</p>` : ""}</section>` : ""}

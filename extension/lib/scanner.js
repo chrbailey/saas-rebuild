@@ -27,10 +27,19 @@ function cleanUrl({ href, route = false }) {
   return u.href;
 }
 
-function skip(scan, reason, link, key) {
+function skip(scan, reason, link, key, page = null) {
   const list = (scan.skipped[reason] ||= []);
-  const path = safePath(key);
-  if (list.length < 200 && !list.some((item) => item.path === path)) list.push({ label: safeLabel(link.text) || nameFromKey(key), path, group: groupName(link.group) });
+  const item = { label: safeLabel(link.text) || nameFromKey(key), path: safePath(key), group: groupName(link.group) || moduleOf(scan, page) };
+  if (list.length < 400 && !list.some((known) => known.path === item.path && known.group === item.group)) list.push(item);
+}
+
+/** Links left closed, each once, however many parts of the app show them. */
+export const leftClosed = (items) => [...new Map(items.map((item) => [`${item.path} ${item.label}`, item])).values()];
+
+/** The part of the app a page belongs to, by its own menu entry or that of the page that led to it. */
+function moduleOf(scan, page) {
+  for (let at = page, n = 0; at && n < 5; at = scan.pages[at.via], n += 1) if (at.group) return at.group;
+  return "";
 }
 
 const keyOf = (scan, href) => screenKey(href, scan);
@@ -106,13 +115,17 @@ function takeLinks(scan, links, page, { unsure, wanted = new Set() }) {
     return area === "nav" ? underRecords(key) && siblings > 1 : underRecords(key) || (siblings > 2 && page?.type === "other" && parentOf(key) === page.key.split("?")[0]);
   };
   const here = page?.key || "/";
+  for (const link of links) {
+    // "Payroll" can live on a partner's site. The scan stays here, and says so.
+    if (link.area === "nav" && link.text && /^https:/.test(link.href) && !inScope(link.href, scan.scope) && linkRisk(link, scan.scope.host) !== "help") skip(scan, "leaves-the-app", link, "/" + new URL(link.href).hostname + new URL(link.href).pathname, page);
+  }
   for (const link of inside) {
     const { key } = link;
     const group = groupName(link.group);
     const menu = link.area === "nav";
     const risk = linkRisk(link, scan.scope.host) || (new URL(link.href).hostname.startsWith("www.") && !scan.scope.host.startsWith("www.") ? "help" : null);
     if (risk) {
-      if (risk !== "not-a-page") skip(scan, risk, link, key);
+      if (risk !== "not-a-page") skip(scan, risk, link, key, page);
       continue;
     }
     if (oneRecord(link)) {
@@ -122,7 +135,7 @@ function takeLinks(scan, links, page, { unsure, wanted = new Set() }) {
       // a person can tell. A long row of them is a list of clients or projects.
       if (menu && !isRecordRoute(key) && tidy(link.text) && alike.get(parentOf(key)) <= 12) {
         if (seen.has(key) || scan.checked.includes(key)) continue;
-        scan.asked[key] = group;
+        scan.asked[key] ||= { group, via: here };
         unsure(key, { label: tidy(link.text), href: cleanUrl(link), group });
       } else scan.recordLinks += 1;
       continue;
@@ -149,7 +162,7 @@ function takeLinks(scan, links, page, { unsure, wanted = new Set() }) {
     if (!menu) {
       // A link left out here can still be taken from a menu, or from another page.
       if ((scan.children[here] || 0) >= LIMITS.perParent) {
-        if (Object.keys(scan.over).length < 500) scan.over[key] ||= { label: name, group: page?.group || "" };
+        if (Object.keys(scan.over).length < 500) scan.over[key] ||= { label: name, group: moduleOf(scan, page) };
         continue;
       }
       scan.children[here] = (scan.children[here] || 0) + 1;
@@ -167,19 +180,20 @@ function takeLinks(scan, links, page, { unsure, wanted = new Set() }) {
 }
 const countLeftOut = (scan) => { scan.notOpened = Object.keys(scan.over).length + Object.keys(scan.lost).length; };
 
-const BLANK = { title: "", actions: [], tables: [], seats: [], fields: 0, switches: 0, rowLinks: 0, empty: false, content: false, filtered: null, hidden: false, settled: true, blocks: [], controls: [], lock: null };
+const OTHER_MENU = "some with a name that could be a person's";
+const BLANK = { title: "", actions: [], tables: [], seats: [], fields: 0, switches: 0, rowLinks: 0, empty: false, ever: false, failed: false, failures: [], content: false, filtered: null, hidden: false, settled: true, blocks: [], controls: [], lock: null };
 
 function pageFrom(scan, item, facts, key) {
   const name = nameOf(item, facts.title, key);
   return {
     key, name, group: item.group || "", ...classifyRoute(name === NO_NAME ? "" : name, key), status: "opened",
     alias: null, menu: item.area === "nav" && Boolean(item.label), title: safeLabel(facts.title), actions: [...new Set(facts.actions.map(safeLabel))].filter((a) => a && a !== "…").slice(0, 20),
-    fields: facts.fields, switches: facts.switches, rowLinks: facts.rowLinks, empty: facts.empty, content: Boolean(facts.content), seats: facts.seats,
+    fields: facts.fields, switches: facts.switches, rowLinks: facts.rowLinks, empty: facts.empty, ever: Boolean(facts.ever), failed: Boolean(facts.failed), failures: facts.failures || [], content: Boolean(facts.content), seats: facts.seats,
     filtered: facts.filtered || (facts.url && asksForPart(facts.url, scan) ? "its address asks for part of the list" : null),
     blocks: [...(facts.blocks || [])], controls: facts.controls || [], lock: facts.lock || null, via: item.via || null,
     hidden: facts.hidden, settled: facts.settled,
     tables: facts.tables.map((t) => ({
-      rows: t.rows, samples: t.samples, freshest: t.freshest || null, total: t.total, more: Boolean(t.more), headers: t.headers.map(safeLabel).filter(Boolean),
+      rows: t.rows, samples: t.samples, live: t.live || 0, freshest: t.freshest || null, total: t.total, more: Boolean(t.more), headers: t.headers.map(safeLabel).filter(Boolean),
       columns: t.columns.map((c) => ({ ...c, header: safeLabel(c.header) || "Date" })),
     })),
   };
@@ -228,7 +242,8 @@ function record(scan, item, facts, context) {
     if (before && !item.label) for (const part of ["name", "group", "menu", "type", "kind", "via"]) page[part] = before[part];
     scan.pages[key] = page;
   }
-  scan.unopened = [...new Set([...scan.unopened, ...facts.unopened.map(safeLabel)])].filter((l) => l && !l.includes("…")).slice(0, 60);
+  const shut = facts.unopened.map(safeLabel).map((label) => (label && !label.includes("…") ? label : OTHER_MENU));
+  scan.unopened = [...new Set([...scan.unopened, ...shut])].sort((a, b) => (a === OTHER_MENU) - (b === OTHER_MENU)).slice(0, 60);
   scan.partGroups = [...new Set([...scan.partGroups, ...(facts.partGroups || []).map(groupName)])].filter(Boolean);
   takeLinks(scan, facts.links, page, context);
 }
@@ -243,6 +258,12 @@ export function addPage(scan, facts, unsure = () => {}) {
   scan.queue = scan.queue.filter((item) => item.key !== key);
   record(scan, { href: facts.url, key, label: "", group: "", area: "main" }, facts, { unsure });
   return scan.pages[key];
+}
+
+/** Menu names the admin has not looked at, and that are gone because Chrome was closed. */
+export function namesToFind(scan, names) {
+  const keys = [...Object.keys(scan.asked || {}), ...Object.values(scan.pages).filter((page) => page.menu && page.name === NO_NAME).map((page) => page.key)];
+  return [...new Set(keys)].filter((key) => !(key in names) && !scan.checked.includes(key));
 }
 
 /** The admin looked at a menu name that was not kept. `label` is null when it is not a feature. */
@@ -261,10 +282,10 @@ export function settleName(scan, key, { label = null, href = null, group = "" } 
 }
 
 /** What the app is asking for in place of a page, if anything. */
-const asking = (facts) => (facts?.login ? "signed-out" : facts?.captcha ? "challenged" : facts?.status === 429 ? "too-fast" : null);
+const asking = (facts) => (facts?.login ? "signed-out" : facts?.captcha ? "challenged" : facts?.status === 429 || facts?.slowed ? "too-fast" : null);
 
 /** The pages on which waiting links without an address were found, and the pages those were found on. */
-function pagesToReopen(scan) {
+function pagesToReopen(scan, recall) {
   const wanted = new Set();
   const visit = (key) => {
     if (!key || wanted.has(key)) return;
@@ -272,6 +293,7 @@ function pagesToReopen(scan) {
     visit(scan.pages[key]?.via);
   };
   for (const item of scan.queue) if (!item.href) visit(item.via);
+  for (const key of recall) visit((scan.asked[key] || scan.pages[key])?.via);
   return wanted;
 }
 
@@ -279,6 +301,7 @@ function pagesToReopen(scan) {
  * Open what is waiting until nothing is left or something stops the scan.
  * Addresses can hold names, so they are not saved for good. When the browser was
  * closed in between, `from` (or the front page) is opened to find them again.
+ * `recall` holds the keys of menu names to show the admin once more.
  *
  * A page stays in the queue until it is read or given up, so a closed panel loses
  * nothing. `held` marks a page to come back to:
@@ -287,7 +310,7 @@ function pagesToReopen(scan) {
  * - `asked`: it asked for a sign-in or a robot check, also after the person did
  *   that. If the next page reads well, only this page is odd.
  */
-export async function runScan(scan, driver, { onProgress = async () => {}, shouldStop = () => false, unsure = () => {}, from = null, limits = {} } = {}) {
+export async function runScan(scan, driver, { onProgress = async () => {}, shouldStop = () => false, unsure = () => {}, from = null, recall = [], limits = {} } = {}) {
   const max = { ...LIMITS, ...limits };
   let refusals = 0;
   const failed = [];
@@ -300,8 +323,8 @@ export async function runScan(scan, driver, { onProgress = async () => {}, shoul
   const held = () => scan.queue.filter((item) => item.held);
   scan.queue = scan.queue.filter((item) => item.href || item.area !== "again");
   for (const item of scan.queue) delete item.held;
-  const wanted = pagesToReopen(scan);
-  if (scan.queue.some((item) => !item.href) || (scan.status === "no-menu" && !scan.queue.length)) {
+  const wanted = pagesToReopen(scan, recall);
+  if (recall.length || scan.queue.some((item) => !item.href) || (scan.status === "no-menu" && !scan.queue.length)) {
     scan.queue = [{ href: front, key: null, label: "", group: "", area: "nav" }, ...scan.queue.filter((item) => item.key)];
   }
   scan.status = "running";

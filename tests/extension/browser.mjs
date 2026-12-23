@@ -12,15 +12,22 @@ const { chromium } = createRequire(import.meta.url)("playwright");
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const OUT = process.env.AUDIT_OUT; // keeps the saved files and pictures, when set
 
-export async function start(app = null) {
+/** `hurry` shortens the second look at an empty page, for tests that are not about waiting. */
+export async function start(app = null, { hurry = true } = {}) {
   app ??= await startFixture();
   const folder = await mkdtemp(path.join(tmpdir(), "usage-audit-"));
   const copy = path.join(folder, "extension");
   await cp(path.join(ROOT, "extension"), copy, { recursive: true });
   // No one can click Chrome's own permission prompt here, so the test copy is
-  // granted the fictional app up front. Nothing else differs from the real one.
+  // granted the fictional app up front.
   const manifest = JSON.parse(await readFile(path.join(copy, "manifest.json"), "utf8"));
   await writeFile(path.join(copy, "manifest.json"), JSON.stringify({ ...manifest, host_permissions: ["http://127.0.0.1/*"] }));
+  if (hurry) {
+    const reader = path.join(copy, "lib/extract.js");
+    const code = await readFile(reader, "utf8");
+    assert.ok(code.includes("emptyMs = 6500"));
+    await writeFile(reader, code.replace("emptyMs = 6500", "emptyMs = 1500"));
+  }
   const errors = [];
   let context, extension;
   async function launch() {

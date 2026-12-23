@@ -25,6 +25,17 @@ export function scopeFor(url, registrable) {
   };
 }
 
+/**
+ * The product's own address, without the part a customer chose: "myshopify.com"
+ * for "zanzibar.myshopify.com". A company's own domain can still be its name.
+ */
+export function productOf({ label, domain }) {
+  const parts = label.split(".");
+  if (!domain) return parts.length > 2 && !LOOPBACK.has(label) ? parts.slice(-2).join(".") : label;
+  // "acme.co.uk" is one company's address. "zanzibar.myshopify.com" is a customer of another.
+  return parts.length > 2 && parts.at(-2).length > 3 ? parts.slice(1).join(".") : label;
+}
+
 export function inScope(url, scope) {
   const u = parse(url);
   if (!u || !scope || u.protocol !== scope.protocol) return false;
@@ -147,8 +158,12 @@ export function learnParams(links, accounts, params = {}) {
   const learned = { ...params };
   for (const [path, entries] of groups) {
     if (new Set(entries.map((e) => e.text)).size < 2) continue;
-    const names = [...new Set(entries.flatMap((e) => [...e.values.keys()]))].filter((name) => /^[a-z][\w.-]{0,39}$/.test(name) && !SAME_SCREEN.test(name) && (!/^([a-z]+_?)?id$/.test(name) || SCREEN_ID.test(name))
+    let names = [...new Set(entries.flatMap((e) => [...e.values.keys()]))].filter((name) => /^[a-z][\w.-]{0,39}$/.test(name) && !SAME_SCREEN.test(name) && (!/^([a-z]+_?)?id$/.test(name) || SCREEN_ID.test(name))
       && new Set(entries.map((e) => e.values.get(name) || "")).size > 1);
+    // "?open=12" beside a customer's name is a record in a side column, not a menu entry.
+    const feature = ({ text }) => !/\d/.test(text) && text.split(/[^\p{L}]+/u).some((word) => word.length > 1 && knownWord(word));
+    const records = (name) => !SCREEN_ID.test(name) && entries.every((e) => /^\d*$/.test(e.values.get(name) || "")) && entries.filter(feature).length < entries.length / 2;
+    names = names.filter((name) => !records(name));
     if (new Set(entries.map((e) => e.hash)).size > 1) names.push("#");
     if (names.length) learned[path] = [...new Set([...(learned[path] || []), ...names])];
   }
@@ -183,17 +198,21 @@ const SIGN_OUT_TEXT = /^((log|sign) ?(me )?(out|off)\b|(exit|quit)$|(leave|switc
 // These verbs mean "act now" wherever they stand: /invoices/bulk-delete, ?operation=delete.
 const ALWAYS = set("delete remove destroy erase purge wipe discard terminate disconnect uninstall deactivate revoke downgrade unpublish unsubscribe unlink suspend rotate synchronize synchronise reactivate rollover rollback finalise migrate flush");
 // These mean it when they come first, even in a longer name: /send-invoice.
-const ACTS = set("approve reject send resend rerun execute publish unarchive merge void refund cancel restore reset enable disable activate launch resume submit trigger duplicate clone buy checkout decline confirm lock unlock toggle retry finalize rebuild reindex reprocess regenerate recalculate recalc dismiss runnow acknowledge accept renew opt switch switcher");
+const ACTS = set("approve reject send resend rerun execute publish unarchive merge void refund cancel restore reset enable disable activate launch resume submit trigger duplicate clone buy checkout decline confirm lock unlock toggle retry finalize rebuild reindex reprocess regenerate recalculate recalc dismiss runnow acknowledge accept renew opt switch switcher authorize authorise flushall");
 // These also start ordinary names (/pay-runs, /close-tasks), so they count only alone or as "run-now".
 const ACTS_ALONE = /^(run|pay|charge|start|stop|pause|sync|convert|archive|subscribe|accept|complete|close|reopen|install|post|process|generate|purchase|empty|clear|load|connect|reconnect|authori[sz]e|punch|on|off)([-_](all|now|selected|this|it))?$/i;
 // A one-time token is only needed by an address that does something.
 const ONE_TIME = /^(_?csrf\w*|_?xsrf\w*|atl_token|authenticity_token|_?wpnonce|nonce|sesskey|form_key)$/i;
 // "Close period" changes the books. "Close tasks" is a list.
-const ACTS_ON = /^(run|close|reopen|clear|reset|start|stop|process|lock)-(payroll|accounts?|periods?|month|quarter|year|books?|cache|data|session|import|export|sync)$|^(change|switch)-(plan|language|locale|currency|theme|view)$|^(end|start|claim)-(trial|tour|offer|subscription)$|^apply-(updates?|changes|coupon|discount)$|^release-(holds?|funds|payments?)$|^(clock|punch|opt)-(in|out)$|^go-live$/;
+const ACTS_ON = /^(run|close|reopen|clear|reset|start|stop|process|lock)-(payroll|accounts?|periods?|month|quarter|year|books?|cache|data|session|import|export|sync)$|^(change|switch)-(plan|language|locale|currency|theme|view)$|^(end|start|claim)-(trial|tour|offer|subscription)$|^apply-(updates?|changes|coupon|discount)$|^release-(holds?|funds|payments?)$|^(clock|punch|opt|check)-?(in|out)$|^go-live$|^write-?off$|^(close|end|open)-(of-)?(the-)?(batch|day|shift|register|till|drawer)$|^mark-?all|^(e-?mail|text|call|remind|notify|charge|bill)-(overdue|late|unpaid|everyone)$|^(assign|send|move|copy|share)-to-me$/;
+// These act when they end an address: "/tickets/next" takes a ticket, "/payments/capture" takes money.
+const ACTS_LAST = set("next capture issue claim assign reassign calculate compute fulfill fulfil refresh fetch pull update remind notify snooze skip save commit reverse release seen dial withdraw join");
+// "/company/select/7" moves the whole session to another company.
+const MOVES = /(^|\/)(compan(y|ies)|organi[sz]ations?|orgs?|workspaces?|tenants?|accounts?|stores?|locations?|branch(es)?|entit(y|ies)|subsidiar(y|ies)|plans?)\/(select|choose|set|change|switch|use|pick)(\/|$)|(^|\/)(select|choose|set|change|switch|use|pick)[-_/](company|organi[sz]ation|org|workspace|tenant|account|store|location|branch|entity|subsidiary|plan)(\/|$)|(^|\/)theme\/(dark|light|auto|system)$/i;
 // "/locale/fr" stores a new language for the person signed in.
 const LANGUAGE = /(^|\/)(change-|set-|switch-)?(locale|lang|language)\/[a-z]{2}([-_][a-z]{2})?(\/|$)/i;
 // With "all" or "bulk" in the same name they act on many records at once: /email-all, /mass-update.
-const ACTS_ON_ALL = set("read email mail message notify remind call text mark empty clear archive close run pay charge start stop pause sync convert accept complete reopen post process generate assign reassign move copy update edit import fulfill fulfil");
+const ACTS_ON_ALL = set("read email mail message notify remind call text mark empty clear archive close run pay charge start stop pause sync convert accept complete reopen post process generate assign reassign move copy update edit import fulfill fulfil issue write snooze");
 
 function acts(segment) {
   const words = split(segment.replace(/\.\w+$/, ""));
@@ -202,6 +221,7 @@ function acts(segment) {
   return words.some((w) => ALWAYS.has(w)) || (first === "set" && second !== "up") || words.at(-1) === "now" || ACTS_ON.test(words.join("-")) || ACTS.has(first) || ACTS_ALONE.test(segment.replace(/\.\w+$/, "")) || (words.length > 1 && (first === "mark" || first === "empty"))
     || (words.includes("all") && ACTS_ON_ALL.has(first)) || (/^(bulk|mass|batch)$/.test(first) && (ACTS_ON_ALL.has(second) || ACTS.has(second)));
 }
+const ACTS_WHEN_ON = /^(run|sync|play|pay|charge|convert|generate|install|connect|process|calculate|force)$/;
 const FORMS = set("new create add import edit compose upload copy invite");
 const FILES = set("export download print");
 const FILE_TYPE = /\.(pdf|csv|xlsx?|zip|docx?|pptx?|ics|vcf|png|jpe?g|gif|svg|xml|json|txt|mp4|mp3|dmg|exe|pkg)$/i;
@@ -217,7 +237,9 @@ const RISKY_TEXT = new RegExp("^(" + [
   "(run|close|reopen|clear|start|stop|process|lock) (the |this |your |my )?(payroll|account|period|month|quarter|year|books?|cache|session)$", "back ?up now$", "(rebuild|re-?index|dismiss|save)\\b", "(connect|reconnect|authori[sz]e)$",
   "(suspend|unlink|rotate|reactivate|flush|migrate|acknowledge|synchroni[sz]e|finali[sz]e|roll ?over|roll back|release hold)\\b", "switch to\\b", "(go live|(opt|clock|punch) ?(in|out)|end (my |the )?trial)$", "(update|apply|renew|schedule|post|fulfil+) (now|all|updates?)$",
   "(run|execute|sync|start) (?!(history|rates?|page|here|sheets?|books?|log)\\b)\\w",
-  "(e-?mail|send|text|message|notify|remind|call|archive|close|clear|approve|pay|reset|sync|run|mark)\\b.*\\ball\\b",
+  "(e-?mail|send|text|message|notify|remind|call|archive|close|clear|approve|pay|reset|sync|run|mark|issue|assign)\\b.*\\ball\\b",
+  "(e-?mail|text|notify|remind) (overdue|late|unpaid|customers?|clients?|statements?|invoices?|everyone|them)\\b", "(call|get|take|open|claim|serve) (the )?next\\b", "next (ticket|lead|call|case|customer|order|task|conversation|item|record)$",
+  "assign to me\\b", "capture (the )?(payments?|funds)", "(close|end) (the |this )?(batch|day|shift|register|till|drawer)$", "write off\\b", "issue (the )?(invoices?|refunds?|credits?)$", "check (me )?(in|out)$",
 ].join("|") + ")", "i");
 
 /**
@@ -236,12 +258,13 @@ export function linkRisk({ href, text = "", area = "" }, own = "") {
   const words = segments.map((s) => split(s)[0] || "");
   // "Purchase" in a menu is the purchasing module. Anywhere else it may buy something.
   const module = area === "nav" && /^purchase$/i.test(label);
-  if ((!module && RISKY_TEXT.test(label)) || LANGUAGE.test(path) || [...segments, ...anchor].some((s) => acts(s) && !(module && /^purchase$/i.test(s)))) return "changes-data";
+  if ((!module && RISKY_TEXT.test(label)) || LANGUAGE.test(path) || MOVES.test(path) || (segments.length > 1 && ACTS_LAST.has(segments.at(-1).toLowerCase())) || [...segments, ...anchor].some((s) => acts(s) && !(module && /^purchase$/i.test(s)))) return "changes-data";
   let reason = null;
   for (const [raw, value] of u.searchParams) {
     const name = raw.toLowerCase();
     const off = /^(|0|false|no|off)$/i.test(value);
     if (ONE_TIME.test(name) || (!off && name === "set") || /^mark_/.test(name) || (name === "archive" && /^(1|true|yes)$/i.test(value))) return "changes-data";
+    if (ACTS_WHEN_ON.test(name) && /^(1|true|yes|now)$/i.test(value)) return "changes-data";
     if (!off && (ACTS.has(name) || ALWAYS.has(name) || (COMMANDS.has(name) && acts(value)))) return "changes-data";
     if (!FREE_TEXT.test(name) && value.length <= 60 && split(value).some((w) => ALWAYS.has(w))) return "changes-data";
     if (COMMANDS.has(name) && FORMS.has(split(value)[0])) reason ||= "opens-a-form";

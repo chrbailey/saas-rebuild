@@ -1,7 +1,7 @@
 // Turns a scan, staff counts, and the admin's answers into cited features.
 // Every claim names where it came from; the rules in rules.js decide the rest.
 import { cadence, decide, deriveUsage } from "./rules.js";
-import { NO_NAME, nameFromKey, classifyRoute, recordsWork } from "./classify.js";
+import { NO_NAME, nameFromKey, classifyRoute, isCleared, isQueue, recordsWork } from "./classify.js";
 import { buildJobs, cancelCandidates } from "./jobs.js";
 import { safePath } from "./words.js";
 
@@ -33,20 +33,22 @@ const listLength = (table) => Math.max(table.total?.value ?? 0, table.rows);
 const isWhole = (table) => Boolean(table.total) && table.rows >= table.total.value && !table.total.atLeast && !table.total.about && !table.more;
 
 /**
- * Codes of text and controls that at least half of the app's pages show. They
+ * Codes of text, controls, and refused requests that at least half of the app's pages show. They
  * belong to the frame around the pages, such as a side menu, not to one screen.
  */
 function frameOf(pages) {
   const seen = new Map();
   const read = pages.filter((p) => ["opened", "locked"].includes(p.status));
-  for (const page of read) for (const code of new Set([...(page.blocks || []), ...(page.controls || []), page.lock].filter(Boolean))) seen.set(code, (seen.get(code) || 0) + 1);
+  for (const page of read) for (const code of new Set([...(page.blocks || []), ...(page.controls || []), ...(page.failures || []), page.lock].filter(Boolean))) seen.set(code, (seen.get(code) || 0) + 1);
   return new Set([...seen].filter(([, n]) => n >= Math.max(3, read.length / 2)).map(([code]) => code));
 }
 
 /** Why the page cannot speak for the whole list, or null when it can. */
 function limitOn(page, frame) {
+  if (page.failed || (page.failures || []).some((code) => !frame.has(code))) return "part of the page did not load";
   if (page.filtered) return page.filtered;
   if (PART_NAME.test(page.name)) return "its name says it shows part of a list";
+  if (isQueue(page.name, page.key)) return "a queue can be quiet because the work in it is done";
   if ((page.controls || []).some((code) => !frame.has(code))) return "the page has a control that may narrow it, and the scan cannot tell what it does";
   return null;
 }
@@ -75,12 +77,13 @@ function readUse(page, { now, longLived, frame }) {
     const recent = (day) => age(day, now) <= QUIET_DAYS;
     const unread = tables.some((t) => t.columns.some((c) => c.unread));
     // Every list on the page was seen to its end, or runs from new to old, and holds no recent date anywhere.
-    const settled = page.settled !== false && !limit && !page.content && !unread;
-    const allOld = (use) => settled && tables.every((t) => !(t.freshest && recent(t.freshest)) && t.columns.some((c) => use.includes(c.use) && c.newest && !recent(c.latest || c.newest) && (isWhole(t) || c.newestFirst)));
+    const settled = page.settled !== false && !limit && !other && !unread;
+    const allOld = (use) => settled && tables.every((t) => !t.live && !(t.freshest && recent(t.freshest)) && t.columns.some((c) => use.includes(c.use) && c.newest && !recent(c.latest || c.newest) && (isWhole(t) || c.newestFirst)));
     const whyNot = (newest) => {
       if (unread) return `Some dates in this list could not be read; the newest that could is ${pretty(newest)}`;
       if (limit) return `The newest date shown is ${pretty(newest)}, but ${limit}`;
-      if (page.content) return `The newest date in this list is ${pretty(newest)}, but the page shows more than this list`;
+      if (other) return `The newest date in this list is ${pretty(newest)}, but the page shows more than this list`;
+      if (tables.some((t) => t.live)) return `Nothing new since ${pretty(newest)}, but some of the list is marked as active or open`;
       if (tables.some((t) => t.freshest && recent(t.freshest))) return `Nothing new since ${pretty(newest)}, but the list also shows a recent or coming date`;
       return `${many(total, "record")}${!table.total || table.total.atLeast ? " or more" : ""}, and the part shown ends at ${pretty(newest)}. The rest could be newer`;
     };
@@ -131,6 +134,7 @@ function readUse(page, { now, longLived, frame }) {
     if (page.hidden) return none("Empty, but the scan tab was in the background, where some pages do not load fully");
     if (limit) return none(`Empty, but ${limit}`);
     if (other) return none("The page says a list is empty, and shows other content as well");
+    if (!page.ever && isCleared(page.name, page.key)) return none("Empty now. That can also mean that everything in it is done");
     if (page.type === "other") return none("Empty so far", { empty: true });
     if (!longLived) return none("Empty so far. The account's age is not confirmed as a year or more", { empty: true });
     return { state: "never", because: "The whole list is empty", plane: "transactional", coverage: { kind: "all-time", notes: "Unfiltered list; the admin confirms the company has used the app for over a year." }, measure: { metric: "record-count", value: 0, unit: "records" }, records: 0, empty: true, claim: "The unfiltered list holds no records." };

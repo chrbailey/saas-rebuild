@@ -12,6 +12,8 @@ const RULES = [
   ["report", "report", has("reports?|reporting|dashboards?|analytics|insights?|forecasts?|scorecards?|statistics|leaderboards?|kpis?")],
   ["setup", "form", has("forms|surveys?|landing pages|questionnaires?")],
   ["setup", "setting", has("templates?|snippets?|custom (fields|objects|properties)|layouts?|pipelines? (settings|stages)|tags|labels|saved (views|searches)|price (lists|books)|canned (replies|responses)|numbering|categories|segments?|lists|views")],
+  // "Payments" is work done. "Payment methods" is a list someone set up once.
+  ["setup", "setting", /\w (types?|methods?|policies|terms|titles|rooms|status(es)?|catalog(ue)?|calendars?|reasons?|stages|rules|codes|sources|levels|groups|teams)$|\b(e-?mail|bank|social|sending) (accounts|domains|addresses)$/i],
   ["settings", "setting", has("settings?|preferences?|configuration|setup|branding|notifications?|security|company (information|profile)|my profile|customi[sz]ation|data management|import|localization|currencies|taxes")],
   ["home", "screen", has("home|overview|getting started|welcome|start here")],
 ];
@@ -46,18 +48,33 @@ export function classifyRoute(label, key = "") {
   return { type: "other", kind: "screen" };
 }
 
-/** Is this a list of work done, by its name or else by its address? */
+/**
+ * Is this a list of work done, by its name or else by its address? The last word
+ * decides: "sales orders" are work, and "order contacts" are people.
+ */
 export function recordsWork(name, key = "") {
-  for (const text of [name === NO_NAME ? "" : name, plainWords(key)]) if (text && RECORDS.test(text)) return WORK.test(text);
+  for (const text of [name === NO_NAME ? "" : name, plainWords(key)]) {
+    if (text && RECORDS.test(text)) return new RegExp(`(${WORK.source})$`, "i").test(text.replace(/\W*\b(list|lists|management|manager|overview|cent(er|re)|history|log|register|tracker|all|index|app|home|view)$/gi, "").trim());
+  }
   return false;
 }
+
+// A queue is empty when the team is up to date, which is not the same as unused.
+const QUEUE = new RegExp([
+  "\\b(approvals?|queues?|inbox|outbox|backlog|triage|pending|awaiting|waiting|worklist|reconciliations?|review|due|overdue|to[- ]\\w+)\\b",
+  "^(approve|pay|receive|ship|print|process|reconcile|match|fulfil+|enter|write|void|close|release|review|assign|pick|pack|post|import|run|adjust|apply|make|record|send|sign|submit|schedule|dispatch|convert|reorder|collect|confirm|issue|allocate|bill(?! payments?\\b)|invoice)\\s+\\w",
+].join("|"), "i");
+// Many apps hide what is done here, so "No tasks" can mean "all done". "No tasks yet" cannot.
+const CLEARED = has("tasks?|to-?dos?|conversations?|messages?|chats?|requests?|alerts?|reminders?|activities|tickets?|cases?|issues?|incidents?|notifications?|follow-?ups?|work orders?|mail");
+export const isQueue = (name, key = "") => [name === NO_NAME ? "" : name, plainWords(key)].some((text) => QUEUE.test(text));
+export const isCleared = (name, key = "") => isQueue(name, key) || [name === NO_NAME ? "" : name, plainWords(key)].some((text) => CLEARED.test(text));
 
 const titled = (words) => words.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
 
 /** The last meaningful part of an address, as a name. */
 export function nameFromKey(key) {
   const segments = key.split("?")[0].split(/[/#]/).filter((s) => s && !s.startsWith(":") && !/^(app|index|list|view|all|home|\d-\d+)$/.test(s));
-  const last = safePath("/" + (segments.at(-1) || "home")).slice(1);
+  const last = safePath((key.startsWith("/app/") ? "/app/" : "/") + (segments.at(-1) || "home")).split("/").pop();
   return last === ":x" ? NO_NAME : titled(last.replace(/\.\w+$/, "").split(/[-_]/)).slice(0, 60) || "Home";
 }
 

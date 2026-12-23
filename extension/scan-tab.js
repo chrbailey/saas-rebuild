@@ -61,8 +61,10 @@ export async function openScanTab(scope, { patienceMs = 20000, tabId = null } = 
       return readTab(tab.id, scope);
     },
     async close() {
-      await clearRules();
+      // Some apps send a last request as the page goes away, so the block outlives the tab.
       await chrome.tabs.remove(tab.id).catch(() => {});
+      await wait(500);
+      await clearRules();
     },
   };
 }

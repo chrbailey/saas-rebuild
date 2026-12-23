@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { accountIds, asksForPart, inScope, isRecordRoute, learnParams, linkRisk, routeKey, scopeFor, screenKey } from "../../extension/lib/routes.js";
+import { accountIds, asksForPart, inScope, isRecordRoute, learnParams, linkRisk, productOf, routeKey, scopeFor, screenKey } from "../../extension/lib/routes.js";
 
 test("a page keeps one address key however it is reached", () => {
   const same = [
@@ -95,6 +95,23 @@ test("addresses that act when opened are never opened", () => {
     assert.equal(linkRisk({ href: "https://app.example.com" + path, text: "Pay Bills" }), null, path);
 });
 
+test("addresses that act on whatever comes next are never opened", () => {
+  for (const path of ["/attendance/check-out", "/tickets/next", "/invoices/email-overdue", "/payments/capture", "/register/close-batch", "/tickets/assign-to-me", "/dialer/next", "/invoices/write-off", "/invoices/issue", "/drafts/issue-all", "/notifications/markallread",
+    "/company/select?company=7", "/stores/select/harbour", "/integrations/xero?sync=1", "/jobs?run=true", "/theme/dark", "/admin/cache/flushall"]) assert.equal(linkRisk({ href: "https://app.example.com" + path, text: "x" }), "changes-data", path);
+  for (const text of ["Next ticket", "Call next", "Assign to me", "Capture payments", "Close batch", "Email overdue customers", "Write off", "Check out"]) assert.equal(linkRisk({ href: "https://app.example.com/a", text }), "changes-data", text);
+  for (const [path, text] of [["/issues", "Issues"], ["/tickets/assigned", "Assigned"], ["/check-ins", "Check-ins"], ["/email/campaigns", "Email campaigns"], ["/settings/email", "Email"], ["/next-steps", "Next steps"], ["/companies", "Companies"], ["/accounts/changes", "Changes"], ["/jobs?start=1", "Jobs"], ["/themes", "Themes"], ["/shifts", "Shifts"], ["/batches", "Batches"], ["/write-offs", "Write-offs"]])
+    assert.equal(linkRisk({ href: "https://app.example.com" + path, text }), null, text);
+});
+
+test("the name of a customer's own workspace is not part of the product's name", () => {
+  const name = (url, registrable) => productOf(scopeFor(url, registrable));
+  assert.equal(name("https://zanzibar.myshopify.com/admin", "zanzibar.myshopify.com"), "myshopify.com");
+  assert.equal(name("https://zanzibar.sharepoint.com/", "sharepoint.com"), "sharepoint.com");
+  assert.equal(name("https://zanzibar.zendesk.com/agent", "zendesk.com"), "zendesk.com");
+  assert.equal(name("https://app.example.co.uk/", "example.co.uk"), "example.co.uk");
+  assert.equal(name("http://127.0.0.1:8080/", null), "127.0.0.1");
+});
+
 test("real menu entries are not mistaken for buttons", () => {
   for (const [path, text] of [["/po", "Purchase orders"], ["/docs/contracts", "Contracts"], ["/docs", "Documents"], ["/removals", "Removals"], ["/buyers", "Buyers"], ["/leave", "Leave"], ["/leave/requests", "Leave requests"], ["/exit-interviews", "Exit interviews"], ["/backups", "Backups"], ["/#overview", "Overview"], ["/closing", "Closing"], ["/run-history", "Run history"], ["/set-up", "Set up"], ["/settings", "Settings"], ["/integrations", "Connected apps"], ["/runs", "Runs"], ["/start-page", "Start page"], ["/new-hires", "New hires"], ["/import-history", "Import history"], ["/change-orders", "Change orders"], ["/punch-list", "Punch list"], ["/reports/1099", "1099 report"], ["/time/clock", "Time clock"], ["/online", "Online store"], ["/languages", "Languages"]])
     assert.equal(linkRisk({ href: "https://app.example.com" + path, text }), null, text);
@@ -107,12 +124,16 @@ test("a kept address holds no unlisted word", () => {
   assert.notEqual(key("/projects/zanzibar-holdings"), key("/projects/quillfeather"));
   assert.doesNotMatch(key("/reports?view=ottoline-vex"), /ottoline/);
   assert.equal(key("/admin.php"), "/admin.php");
+  assert.match(key("/domains/jansen.nl"), /^\/domains\/~[0-9a-f]{8}$/, "a Dutch customer, not a NetSuite page");
+  assert.equal(key("/app/accounting/transactions/vendpymt.nl"), "/app/accounting/transactions/vendpymt.nl");
 });
 
 test("a parameter that tells two menu entries apart is kept; paging, filters, and tokens are not", () => {
   const nav = (...items) => items.map(([path, text]) => ({ href: "https://app.example.com" + path, text, area: "nav" }));
   const params = learnParams(nav(["/list?kind=a&whence=1&token=x", "Bills"], ["/list?kind=b&whence=2&token=y", "Orders"], ["/t?status=open", "Open"], ["/t?status=closed", "Closed"], ["/p?page=1", "1"], ["/p?page=2", "Next"]), new Set());
   assert.deepEqual(params, { "/list": ["kind"] });
+  assert.deepEqual(learnParams(nav(["/orders?open=1", "Zanzibar 1"], ["/orders?open=2", "Quillfeather"], ["/orders?open=3", "Ottoline Vex"]), new Set()), {}, "records in a side column");
+  assert.deepEqual(learnParams(nav(["/app?nav=1", "Invoices"], ["/app?nav=2", "Orders"]), new Set()), { "/app": ["nav"] });
   assert.notEqual(screenKey("https://app.example.com/list?kind=a", { params }), screenKey("https://app.example.com/list?kind=b", { params }));
   assert.equal(screenKey("https://app.example.com/list?kind=a&page=4", { params }), screenKey("https://app.example.com/list?kind=a", { params }));
 });

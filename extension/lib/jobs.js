@@ -99,28 +99,40 @@ const LEFT_CLOSED = ["changes-data", "leaves-the-app"];
 /**
  * Things to stop paying for: whole modules that are idle and that a person said
  * nobody needs, and empty seats. `confirm` holds idle modules still to be answered.
- * A module counts only when the scan saw all of it, also the pages linked inside it.
+ * A module counts only when the scan is finished and saw all of it, also the pages
+ * linked inside it and those at addresses below it.
  */
 export function cancelCandidates(rows, seats, scan = {}) {
   const group = new Map(rows.map((row) => [row.key, row.group]));
   const within = scan.within || {};
+  const head = (key) => key.split(/[/?#]/).filter((part) => part && !part.startsWith(":"))[0];
   /** The modules a page belongs to: its own in the menu, or those of the pages that link to it. */
-  const modulesOf = (key, seen = new Set()) => {
+  const linked = (key, seen = new Set()) => {
     if (seen.has(key)) return [];
     seen.add(key);
-    return group.get(key) ? [group.get(key)] : (within[key] || []).flatMap((parent) => modulesOf(parent, seen));
+    return group.get(key) ? [group.get(key)] : (within[key] || []).flatMap((parent) => linked(parent, seen));
+  };
+  /** Staff can open "/tickets/board" where the scan only saw "/tickets". */
+  const modulesOf = (key) => {
+    const found = linked(key);
+    return found.length ? found : rows.filter((row) => row.group && head(row.key) === head(key)).map((row) => row.group);
   };
   const groups = new Map();
   for (const row of rows) {
     if (!["used", "idle", "unknown"].includes(row.bucket)) continue;
     for (const name of new Set(modulesOf(row.key))) groups.set(name, [...(groups.get(name) || []), row]);
   }
-  const open = new Set([...(scan.partGroups || []), ...LEFT_CLOSED.flatMap((reason) => (scan.skipped?.[reason] || []).map((item) => item.group)), ...Object.values(scan.over || {}).map((item) => item.group), ...(scan.closedGroups || [])].filter(Boolean));
+  const waiting = (scan.status && scan.status !== "done") || (scan.queue || []).length > 0;
+  const shut = new Set([
+    ...(scan.partGroups || []), ...LEFT_CLOSED.flatMap((reason) => (scan.skipped?.[reason] || []).map((item) => item.group)),
+    ...[scan.over, scan.asked].flatMap((left) => Object.entries(left || {}).flatMap(([key, item]) => [item.group, ...modulesOf(key)])),
+    ...Object.keys(scan.lost || {}).flatMap(modulesOf),
+  ].filter(Boolean));
   const cancel = [];
   const confirm = [];
-  for (const [name, members] of groups) {
-    if (open.has(name) || members.length < 2 || !members.every((r) => r.bucket === "idle" && (r.answer || "fine") === "fine")) continue;
-    if (members.every((r) => r.answer)) cancel.push({ what: name, basis: `Every screen in this part is idle, and you said nobody needs them: ${listing(members.map((r) => r.name))}.` });
+  for (const [name, members] of waiting ? [] : groups) {
+    if (shut.has(name) || members.length < 2 || !members.every((r) => r.bucket === "idle" && (r.answer || "fine") === "fine")) continue;
+    if (members.every((r) => r.answer)) cancel.push({ what: name, basis: `The scan saw no use of any screen in this part, and you said nobody needs them: ${listing(members.map((r) => r.name))}.` });
     else confirm.push(name);
   }
   const spare = Math.max(0, ...seats.map((s) => s.total - s.used));

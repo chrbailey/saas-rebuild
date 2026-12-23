@@ -36,8 +36,8 @@ test("menus come first, and acting or outside addresses are listed instead of op
   assert.equal(scan.status, "done");
   assert.equal(scan.pages["/invoices"].name, "Invoices");
   assert.equal(scan.pages["/invoices"].group, "Sales");
-  assert.deepEqual(Object.fromEntries(Object.entries(scan.skipped).map(([k, v]) => [k, v.length])), { "sign-out": 1, "opens-a-form": 1, help: 1, "changes-data": 1, "not-in-plan": 1 });
-  assert.deepEqual(scan.unopened, ["Reports"]);
+  assert.deepEqual(Object.fromEntries(Object.entries(scan.skipped).map(([k, v]) => [k, v.length])), { "sign-out": 1, "opens-a-form": 1, help: 1, "changes-data": 1, "not-in-plan": 1, "leaves-the-app": 1 });
+  assert.deepEqual(scan.unopened, ["Reports", "some with a name that could be a person's"]);
 });
 
 test("customer names never enter the saved scan", async () => {

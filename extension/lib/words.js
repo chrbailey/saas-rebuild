@@ -67,6 +67,7 @@ emailing endpoint escrow esign estimating feeds fieldset fixture formula fte gan
 listing livechat mailchimp mrp nps nurture objects odata okr onsite ons ooo pager parking payer payslip permissions personas pos preferences pto
 punch qa quotes r o rfi rfp rfq rma roadmap roadmaps saml scim sdr seo sku slack sow sprint stocktake stripe subcontractor submittal takeoff
 timecard timecards timer tms tooltip triage txn uom utm vat voucher vpn whiteboard whatsapp wiki wip wms workbench zapier
+todo todos dos ups capture snooze
 salesforce hubspot netsuite quickbooks xero shopify zendesk jira asana notion airtable outlook teams zoom gmail microsoft office docusign dropbox
 `;
 
@@ -110,11 +111,12 @@ export function safeLabel(text) {
   return out.join(" ").replace(/^\p{L}/u, (c) => c.toUpperCase());
 }
 
-function safeSegment(whole) {
+function safeSegment(whole, i, all) {
   if (whole === "" || /^:(id|account|x)$/.test(whole)) return whole;
-  const segment = whole.replace(/\.(php|aspx?|jspx?|do|html?|cfm|action)$/, "");
+  const segment = whole.replace(/\.(php|aspx?|jspx?|do|html?|cfm|action|nl)$/, "");
   if (/^\d-\d{1,9}$/.test(segment)) return segment; // HubSpot object types
-  if (/^[a-z_]+\.nl$/.test(segment)) return segment; // NetSuite's own page files
+  // NetSuite's own page files. Elsewhere "jansen.nl" is a customer in the Netherlands.
+  if (/^[a-z_]+\.nl$/.test(whole) && all?.[1] === "app") return whole;
   return segment.split(/[-_.]/).every((part) => part === "" || knownWord(part)) ? whole : ":x";
 }
 
@@ -131,7 +133,7 @@ export function code(text) {
 /** An address key from routeKey() with every unlisted word replaced by a code. */
 export function maskKey(key) {
   const [route, query = ""] = String(key).split("?");
-  const path = route.split("#").map((half) => half.split("/").map((s) => (safeSegment(s) === ":x" ? code(s) : s)).join("/")).join("#");
+  const path = route.split("#").map((half) => half.split("/").map((s, i, all) => (safeSegment(s, i, all) === ":x" ? code(s) : s)).join("/")).join("#");
   const kept = query.split("&").filter(Boolean).map((pair) => {
     if (pair === ":id") return pair;
     const [name, value = ""] = pair.split("=");

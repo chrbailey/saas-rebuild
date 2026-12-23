@@ -39,6 +39,44 @@ test("edits that an app sends through its own background worker are blocked too"
   } finally { await run.stop(); }
 });
 
+test("an edit sent while a page closes is blocked too", async () => {
+  const run = await start(await smallApp(["home", "orders", "invoices", "bills"], title, {
+    script: `<script>addEventListener("pagehide",()=>{fetch("/api/left",{method:"PUT",body:"x",keepalive:true}).catch(()=>{})});document.addEventListener("visibilitychange",()=>{if(document.hidden)fetch("/api/hidden",{method:"DELETE",keepalive:true}).catch(()=>{})});setInterval(()=>fetch("/api/beat",{method:"PUT",body:"x"}).catch(()=>{}),5)</script>`,
+  }));
+  try {
+    const panel = await run.openPanel();
+    await startScan(panel);
+    await finished(panel);
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    assert.equal((await stored(panel, `scan:${run.app.host}`)).status, "done");
+    assert.deepEqual(run.app.asked.filter((line) => /^(PUT|PATCH|DELETE)/.test(line)), []);
+    assert.equal(await run.rules(), 0);
+  } finally { await run.stop(); }
+});
+
+test("menu names that wait for the admin can be found again after a browser restart", async () => {
+  const run = await start(await smallApp(["home", "orders", "products/gift-cards", "products/swatches", "kudos"], title));
+  try {
+    const key = `scan:${run.app.host}`;
+    const labels = (page) => page.locator("label:has([data-name])").allTextContents();
+    const before = await run.openPanel();
+    await startScan(before);
+    await finished(before);
+    const names = await labels(before);
+    assert.ok(names.length >= 2, String(names));
+    await run.restart();
+    const panel = await run.openPanel();
+    await finished(panel);
+    assert.deepEqual(await labels(panel), [], "the names were never saved");
+    await panel.click('[data-do="recall"]');
+    await panel.waitForSelector("progress");
+    await finished(panel);
+    assert.deepEqual((await labels(panel)).sort(), names.sort());
+    assert.equal((await stored(panel, key)).status, "done");
+    assert.equal(await panel.locator('[data-do="recall"]').count(), 0);
+  } finally { await run.stop(); }
+});
+
 test("a second window cannot disturb a running scan", async () => {
   const names = "orders invoices bills quotes tickets leads deals tasks vendors reports".split(" ");
   const run = await start(await smallApp(["home", ...names], title));

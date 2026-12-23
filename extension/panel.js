@@ -1,5 +1,5 @@
 // The side panel: scan this app, add staff counts, or count for someone else.
-import { addPage, createScan, runScan, settleName } from "./lib/scanner.js";
+import { addPage, createScan, namesToFind, runScan, settleName } from "./lib/scanner.js";
 import { inScope, scopeFor } from "./lib/routes.js";
 import { ROLES, localDay, makeSetup, makeUsageFile, mergeUsage, readSetup, readUsageFile } from "./lib/recording.js";
 import { fileName } from "./lib/bundle.js";
@@ -75,7 +75,11 @@ const unnamed = () => Object.entries(names).filter(([key]) => !scan.checked.incl
 
 function namesSection() {
   const waiting = unnamed();
-  if (!waiting.length) return "";
+  if (!waiting.length) {
+    // The names are not saved, so closing Chrome loses them.
+    const gone = namesToFind(scan, names).length;
+    return gone ? `<section><h2>Are these parts of the app?</h2><p>${plural(gone, "menu name")} could be a person's or a customer's. ${gone === 1 ? "It was" : "They were"} not saved, and went when Chrome was closed. The scan can open the menu again and ask you.</p><div class="row">${button("recall", "Find the names again")}</div></section>` : "";
+  }
   return `<section><h2>Are these parts of the app?</h2><p>These menu names could be a person's or a customer's, so the scan did not keep them. Tick each one that is a feature. One that was not opened yet then joins the scan.</p>
     ${waiting.slice(0, 40).map(([key, { label }]) => `<label class="check"><input type="checkbox" data-name="${esc(key)}"><span>${esc(label)}</span></label>`).join("")}
     ${waiting.length > 40 ? `<p class="sub">${waiting.length - 40} more after these.</p>` : ""}<div class="row">${button("names", "Keep the ticked names")}</div></section>`;
@@ -156,7 +160,7 @@ const change = (work) => alone(async () => {
 });
 const unsure = (key, entry) => { names[key] = entry; };
 
-async function scanNow() {
+async function scanNow(recall = []) {
   const limits = { pages: scan.opened + PAGES };
   live = { stop: false, name: "" };
   const from = await startUrl();
@@ -175,7 +179,7 @@ async function scanNow() {
       tab = await openScanTab(scope, { tabId: signInTab });
       signInTab = null;
       await runScan(scan, tab, {
-        limits, from, shouldStop: () => live.stop,
+        limits, from, recall, shouldStop: () => live.stop,
         unsure,
         onProgress: async (_, item) => {
           live.name = item ? item.label : "";
@@ -213,6 +217,11 @@ const actions = {
     await ask(scope.origins);
     await change(() => {});
     await scanNow();
+  },
+  async recall() {
+    await ask(scope.origins);
+    await change(() => {});
+    await scanNow(namesToFind(scan, names));
   },
   pause() { live.stop = true; },
   async report() { await chrome.tabs.create({ url: `report.html?app=${encodeURIComponent(scope.host)}` }); },

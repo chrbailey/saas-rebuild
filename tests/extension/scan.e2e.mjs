@@ -5,7 +5,7 @@ import { assertNothingPlanted, finished, save, shot, start, stored } from "./bro
 import { TRUTH } from "./fixture-app.mjs";
 
 let run, app;
-before(async () => { run = await start(); app = run.app; });
+before(async () => { run = await start(null, { hurry: false }); app = run.app; });
 after(() => run?.stop());
 
 test("an admin scans the app, and nothing in it changes", async () => {
