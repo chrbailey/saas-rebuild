@@ -47,9 +47,9 @@ export function readSetup(text, now = new Date().toISOString(), domainOf = () =>
   const strings = (list, test) => (Array.isArray(list) ? list.filter((s) => typeof s === "string" && s.length < 200 && test(s)).slice(0, 500) : []);
   return {
     scope, until: file.until,
-    accounts: strings(file.accounts, (s) => /^[\w-]{2,80}$/.test(s)),
+    accounts: strings(file.accounts, (s) => /^~[0-9a-f]{8}$/.test(s)),
     params: Object.fromEntries(Object.entries(file.params && typeof file.params === "object" ? file.params : {}).filter(([path]) => path.startsWith("/") && path.length < 200).slice(0, 200)
-      .map(([path, names]) => [path, strings(names, (s) => /^[a-z][\w.-]{0,39}$/.test(s))])),
+      .map(([path, names]) => [path, strings(names, (s) => /^(#|[a-z][\w.-]{0,39})$/.test(s))])),
     screens: strings(file.screens, (s) => s.startsWith("/")),
   };
 }

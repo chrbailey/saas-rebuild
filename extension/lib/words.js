@@ -55,6 +55,8 @@ under undo unit unlink unlock unpaid unpublish unread unsubscribe up update upgr
 validation value variable variance vehicle vendor verify version video view visibility visible visit visitor void volume wage waitlist wallet warehouse
 warranty waste web webhook webinar website week weekly weight welcome widget win with withdraw work worker workflow workforce workload workorder
 workplace worksheet workspace write writeoff year yearly yes your zone
+the an our its is are be do this that these those between into over per via vs plus pro hub lite central
+acknowledge rotate opt sent paid electronic digital mobile online remote global local internal external corporate regional monthly weekly daily annual quarterly yearly
 abstract ads amazon asn autopay autoresponder battlecard blast bol candidate canvas carrier carton certification chargeback chatbot claim coaching cohort
 consolidation deferral ebay edi eligibility elimination encounter epic esignature facebook freight fx gong gradebook gst hedging here insight instagram intercompany ivr kb
 kitting leaderboard learner lesson linkedin lockbox macro mql newsletter okta omnichannel pallet paypal perk prepaid prescription putaway questionnaire quiz quizzes recipe
@@ -119,7 +121,7 @@ function safeSegment(whole) {
 // Stands in for text that could be a name. The same text always gives the same
 // code, so a screen can be recognised again without keeping its words.
 const isCode = (text) => /^~[0-9a-f]{8}$/.test(text);
-function code(text) {
+export function code(text) {
   if (isCode(text)) return text;
   let hash = 2166136261;
   for (const char of text) hash = Math.imul(hash ^ char.codePointAt(0), 16777619);

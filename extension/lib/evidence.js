@@ -1,7 +1,7 @@
 // Turns a scan, staff counts, and the admin's answers into cited features.
 // Every claim names where it came from; the rules in rules.js decide the rest.
 import { cadence, decide, deriveUsage } from "./rules.js";
-import { NO_NAME, nameFromKey, classifyRoute } from "./classify.js";
+import { NO_NAME, nameFromKey, classifyRoute, recordsWork } from "./classify.js";
 import { buildJobs, cancelCandidates } from "./jobs.js";
 import { safePath } from "./words.js";
 
@@ -28,68 +28,114 @@ function mainTable(page) {
   return [...page.tables].sort((a, b) => (b.total?.value ?? b.rows) - (a.total?.value ?? a.rows))[0] || null;
 }
 
-/** What the page's own numbers prove. measure === null means they prove nothing about use. */
-function readUse(page, { now, longLived }) {
-  const none = (because, extra = {}) => ({ state: "unknown", because, measure: null, ...extra });
-  if (page.status === "denied") return none("Your sign-in cannot open this page.");
-  if (page.status === "error") return none("The page did not load during the scan.");
-  if (page.status === "queued") return none("The scan stopped before opening this page.");
-  if (page.status === "unread") return none("The page kept showing a sign-in or a robot check, so it was not read.");
-  if (page.status === "elsewhere") return none(`The menu entry opens “${page.opens}”, not a screen of its own.`);
-  if (ADMIN_TYPES.has(page.type)) return none("A settings screen: written down, not judged");
-  const table = mainTable(page);
-  const shown = table ? table.rows : 0;
-  const total = table ? Math.max(table.total?.value ?? shown, shown) : 0;
-  // The page has to say how many there are. A list without a total may go on.
-  const complete = Boolean(table?.total) && shown >= total && !table.total.atLeast && !table.more;
-  const partly = page.filtered || (PART_NAME.test(page.name) ? "its name says it shows part of a list" : null);
+const listLength = (table) => Math.max(table.total?.value ?? 0, table.rows);
+// The page has to say how many there are. A list without a total may go on.
+const isWhole = (table) => Boolean(table.total) && table.rows >= table.total.value && !table.total.atLeast && !table.total.about && !table.more;
 
-  if (table && total > 0) {
-    const runs = table.columns.filter((c) => c.use === "last-used");
-    const tallies = table.columns.filter((c) => c.use === "tally");
+/**
+ * Codes of text and controls that at least half of the app's pages show. They
+ * belong to the frame around the pages, such as a side menu, not to one screen.
+ */
+function frameOf(pages) {
+  const seen = new Map();
+  const read = pages.filter((p) => ["opened", "locked"].includes(p.status));
+  for (const page of read) for (const code of new Set([...(page.blocks || []), ...(page.controls || []), page.lock].filter(Boolean))) seen.set(code, (seen.get(code) || 0) + 1);
+  return new Set([...seen].filter(([, n]) => n >= Math.max(3, read.length / 2)).map(([code]) => code));
+}
+
+/** Why the page cannot speak for the whole list, or null when it can. */
+function limitOn(page, frame) {
+  if (page.filtered) return page.filtered;
+  if (PART_NAME.test(page.name)) return "its name says it shows part of a list";
+  if ((page.controls || []).some((code) => !frame.has(code))) return "the page has a control that may narrow it, and the scan cannot tell what it does";
+  return null;
+}
+
+/**
+ * What the page's own numbers prove. measure === null means they prove nothing
+ * about use. "never" and "quiet" need proof: the whole list was in view, and
+ * nothing on the page is left unexplained. Anything less is "unknown".
+ */
+function readUse(page, { now, longLived, frame }) {
+  const none = (because, extra = {}) => ({ state: "unknown", because, measure: null, ...extra });
+  if (page.status === "denied") return none("Your sign-in cannot open this page");
+  if (page.status === "error") return none("The page did not load during the scan");
+  if (page.status === "queued") return none("The scan stopped before opening this page");
+  if (page.status === "unread") return none("The page kept showing a sign-in or a robot check, so it was not read");
+  if (page.status === "elsewhere") return none(page.opens === NO_NAME ? "Opening this menu entry ended on another screen, not one of its own" : `Opening this menu entry ended on “${page.opens}”, not on a screen of its own`);
+  if (ADMIN_TYPES.has(page.type)) return none("A settings screen: written down, not judged");
+  const limit = limitOn(page, frame);
+  const other = page.content || (page.blocks || []).some((code) => !frame.has(code));
+  const tables = page.tables.filter((t) => listLength(t) > 0);
+
+  if (tables.length) {
+    const table = mainTable(page);
+    const total = listLength(table);
+    const dated = (use) => tables.flatMap((t) => t.columns.filter((c) => use.includes(c.use) && c.newest).map((c) => ({ ...c, table: t }))).sort((a, b) => (a.newest < b.newest ? 1 : -1));
+    const recent = (day) => age(day, now) <= QUIET_DAYS;
+    const unread = tables.some((t) => t.columns.some((c) => c.unread));
+    // Every list on the page was seen to its end, or runs from new to old, and holds no recent date anywhere.
+    const settled = page.settled !== false && !limit && !page.content && !unread;
+    const allOld = (use) => settled && tables.every((t) => !(t.freshest && recent(t.freshest)) && t.columns.some((c) => use.includes(c.use) && c.newest && !recent(c.latest || c.newest) && (isWhole(t) || c.newestFirst)));
+    const whyNot = (newest) => {
+      if (unread) return `Some dates in this list could not be read; the newest that could is ${pretty(newest)}`;
+      if (limit) return `The newest date shown is ${pretty(newest)}, but ${limit}`;
+      if (page.content) return `The newest date in this list is ${pretty(newest)}, but the page shows more than this list`;
+      if (tables.some((t) => t.freshest && recent(t.freshest))) return `Nothing new since ${pretty(newest)}, but the list also shows a recent or coming date`;
+      return `${many(total, "record")}${!table.total || table.total.atLeast ? " or more" : ""}, and the part shown ends at ${pretty(newest)}. The rest could be newer`;
+    };
+
     if (page.type !== "data") {
-      const noun = page.type === "people" ? "listed" : "set up";
-      const base = `${total.toLocaleString("en-US")} ${noun}`;
-      const column = runs.sort((a, b) => b.counted - a.counted)[0];
-      if (column?.counted > 0) {
-        const neverRan = column.saidNever ? `; ${column.saidNever} of ${shown} never ran` : "";
-        const quiet = (complete || column.newestFirst) && !partly && !column.unread && age(column.newest, now) > QUIET_DAYS;
-        const found = { records: total, newest: column.newest, oldest: complete ? column.oldest : null, claim: `${column.counted} of the ${many(shown, "item")} shown have a last-used date; the newest is ${column.newest}.` };
-        if (quiet) return { state: "quiet", because: `${base}, nothing run since ${pretty(column.newest)}`, measure: null, ...found };
-        return { state: "used", because: `${base}, last used ${pretty(column.newest)}${neverRan}`, cadence: "rare", plane: "telemetry", coverage: { kind: "all-time", notes: "The app's own last-used column." }, measure: { metric: "execution-count", value: column.counted, unit: "items with a last-used date" }, ...found };
+      const base = `${total.toLocaleString("en-US")} ${page.type === "people" ? "listed" : "set up"}`;
+      const run = dated(["last-used"])[0];
+      const never = tables.flatMap((t) => t.columns.filter((c) => c.use === "last-used").map((c) => ({ ...c, table: t })));
+      if (run) {
+        const shown = run.table.rows;
+        const found = { records: total, newest: run.newest, oldest: isWhole(run.table) ? run.oldest : null, claim: `${run.counted} of the ${many(shown, "item")} shown have a last-used date; the newest is ${run.newest}.` };
+        if (recent(run.newest)) return { state: "used", because: `${base}, last used ${pretty(run.newest)}${run.saidNever ? `; ${run.saidNever} of ${shown} never ran` : ""}`, cadence: "rare", plane: "telemetry", coverage: { kind: "all-time", notes: "The app's own last-used column." }, measure: { metric: "execution-count", value: run.counted, unit: "items with a last-used date" }, ...found };
+        if (allOld(["last-used"])) return { state: "quiet", because: `${base}, nothing run since ${pretty(run.newest)}`, measure: null, ...found };
+        return none(whyNot(run.newest), found);
       }
-      const tally = tallies.sort((a, b) => b.sum - a.sum)[0];
+      const tally = tables.flatMap((t) => t.columns.filter((c) => c.use === "tally")).sort((a, b) => b.sum - a.sum)[0];
       if (tally?.sum > 0) return { state: "used", because: `${base}, ${many(tally.sum, "use")} counted by the app`, cadence: "rare", plane: "telemetry", coverage: { kind: "point-in-time" }, measure: { metric: "execution-count", value: tally.sum, unit: "uses in the app's own column" }, records: total, claim: `The "${tally.header}" column adds up to ${tally.sum} on the rows shown.` };
-      if (column && complete && !partly && page.settled !== false && column.saidNever === shown) {
-        return { state: "never", because: `${base}, and the app says none was ever used`, plane: "telemetry", coverage: { kind: "all-time", notes: "The app's own last-used column says never for every item." }, measure: { metric: "execution-count", value: 0, unit: "items with a last-used date" }, records: total, claim: `The last-used column says "never" for all ${many(shown, "item")}.` };
+      if (never.length && settled && tables.every((t) => isWhole(t) && t.columns.some((c) => c.use === "last-used" && c.saidNever === t.rows))) {
+        return { state: "never", because: `${base}, and the app says none was ever used`, plane: "telemetry", coverage: { kind: "all-time", notes: "The app's own last-used column says never for every item." }, measure: { metric: "execution-count", value: 0, unit: "items with a last-used date" }, records: total, claim: `The last-used column says "never" for all ${many(table.rows, "item")}.` };
       }
-      const activity = table.columns.find((c) => c.use === "activity" && c.days >= 3);
-      if (page.type !== "other" || !activity) return none(`${base}. That shows it was configured, not that it is used`, { records: total });
+      const activity = dated(["activity"])[0];
+      if (page.type !== "other" || !activity || activity.days < 3) return none(`${base}. That shows it was configured, not that it is used`, { records: total });
+      if (!recent(activity.newest)) return none(whyNot(activity.newest), { records: total, newest: activity.newest });
     }
     if (table.samples && table.samples >= total) return none("Only the vendor's sample records are here", { records: 0 });
     const real = Math.max(1, total - table.samples);
-    const column = table.columns.filter((c) => c.use !== "tally" && c.newest).sort((a, b) => (a.newest < b.newest ? 1 : -1))[0];
-    const base = `${many(real, "record")}${!table.total || table.total.atLeast ? " or more" : ""}`;
-    if (!column) return { state: "used", because: base, cadence: "rare", plane: "transactional", coverage: { kind: "point-in-time" }, measure: { metric: "record-count", value: real, unit: "records" }, records: real, claim: `The list shows ${base}.` };
-    const found = { records: real, newest: column.newest, oldest: complete ? column.oldest : null };
-    if ((complete || column.newestFirst) && !partly && !column.unread && age(column.newest, now) > QUIET_DAYS) {
-      return { state: "quiet", because: `${base}, nothing new since ${pretty(column.newest)}`, measure: null, claim: `The list shows ${base}; the newest date is ${column.newest}.`, ...found };
+    const base = `${table.total?.about ? "about " : ""}${many(real, "record")}${!table.total || table.total.atLeast ? " or more" : ""}`;
+    const counted = { cadence: "rare", plane: "transactional", coverage: { kind: "point-in-time" }, measure: { metric: "record-count", value: real, unit: "records" }, records: real };
+    const column = dated(["activity", "last-used"])[0];
+    if (!column) return { state: "used", because: base, claim: `The list shows ${base}.`, ...counted };
+    const found = { records: real, newest: column.newest, oldest: isWhole(column.table) ? column.oldest : null };
+    if (!recent(column.newest)) {
+      // An old hire date or purchase date is normal on a list of people or things.
+      // Only the date of their last use would show that nobody needs them.
+      const works = recordsWork(page.name, page.key);
+      if (allOld(works ? ["activity", "last-used"] : ["last-used"])) return { state: "quiet", because: `${base}, nothing new since ${pretty(column.newest)}`, measure: null, claim: `The list shows ${base}; the newest date is ${column.newest}.`, ...found };
+      if (works || column.use === "last-used") return none(whyNot(column.newest), found);
+      return { state: "used", because: `${base}. Old dates are normal on a list like this`, claim: `The list shows ${base}; the newest date is ${column.newest}.`, ...counted, ...found };
     }
     const span = Math.round((Date.parse(column.newest) - Date.parse(column.oldest)) / DAY) + 1;
     const often = column.newestFirst && age(column.newest, now) <= 30 ? cadence(column.days, span) : "rare";
     const pace = often === "rare" ? "" : `, on ${column.days} of the last ${span} days shown`;
-    return { state: "used", because: `${base}, newest ${pretty(column.newest)}${pace}`, cadence: often, plane: "transactional", coverage: { kind: "point-in-time" }, measure: { metric: "record-count", value: real, unit: "records" }, claim: `The list shows ${base}; the newest date is ${column.newest}${pace}.`, ...found };
+    return { state: "used", because: `${base}, newest ${pretty(column.newest)}${pace}`, claim: `The list shows ${base}; the newest date is ${column.newest}${pace}.`, ...counted, cadence: often, ...found };
   }
 
   if (page.empty) {
     if (page.settled === false) return none("The page was still loading when it was read");
     if (page.hidden) return none("Empty, but the scan tab was in the background, where some pages do not load fully");
-    if (partly) return none(`Empty, but ${partly}`);
+    if (limit) return none(`Empty, but ${limit}`);
+    if (other) return none("The page says a list is empty, and shows other content as well");
     if (page.type === "other") return none("Empty so far", { empty: true });
     if (!longLived) return none("Empty so far. The account's age is not confirmed as a year or more", { empty: true });
     return { state: "never", because: "The whole list is empty", plane: "transactional", coverage: { kind: "all-time", notes: "Unfiltered list; the admin confirms the company has used the app for over a year." }, measure: { metric: "record-count", value: 0, unit: "records" }, records: 0, empty: true, claim: "The unfiltered list holds no records." };
   }
-  if (page.content) return none("The page has content, but no list with a count or dates that the scan can read");
+  if (other) return none("The page has content, but no list with a count or dates that the scan can read");
   return none("No count, date, or log on this page shows whether it is used");
 }
 
@@ -120,6 +166,7 @@ export function buildAudit({ scan, usage = null, answers = {}, now = new Date().
     if (item.area !== "nav" || !item.key || keys.has(item.key)) continue;
     listed.push({ key: item.key, name: item.label || nameFromKey(item.key), group: item.group, ...classifyRoute(item.label === NO_NAME ? "" : item.label, item.key), status: "queued", tables: [], actions: [], seats: [] });
   }
+  const frame = frameOf(pages);
   const claimed = new Set();
   const interviews = [];
   const ids = new Set();
@@ -198,7 +245,11 @@ export function buildAudit({ scan, usage = null, answers = {}, now = new Date().
     rows.push({ key: page.key, name: page.name, group: page.group || "", type: page.type, bucket, because: because.replace(/\.$/, ""), answer, recorded, feature });
   };
 
-  for (const page of listed) add(page, readUse(page, { now, longLived }), ["opened", "error"].includes(page.status) ? recordedFor(page, usage, claimed) : null);
+  for (const found of listed) {
+    // "Upgrade now" on every page is an advertisement, not a locked feature.
+    const page = found.status === "locked" && found.lock && frame.has(found.lock) ? { ...found, status: "opened" } : found;
+    add(page, readUse(page, { now, longLived, frame }), ["opened", "error"].includes(page.status) ? recordedFor(page, usage, claimed) : null);
+  }
   for (const key of Object.keys(usage?.screens || {})) {
     if (claimed.has(key)) continue;
     const base = key.replace(/\/:id.*$/, "") || key;
@@ -213,7 +264,7 @@ export function buildAudit({ scan, usage = null, answers = {}, now = new Date().
   const seats = pages.filter((p) => p.type === "billing").flatMap((p) => p.seats || []).filter((s) => s.total >= s.used);
   const count = (bucket) => rows.filter((r) => r.bucket === bucket).length;
   return {
-    rows, interviews, people, seats, jobs: buildJobs(rows), ...cancelCandidates(rows, seats),
+    rows, interviews, people, seats, jobs: buildJobs(rows), ...cancelCandidates(rows, seats, scan),
     logs: pages.filter((p) => p.type === "log" && p.status === "opened").map((p) => p.name),
     counts: { used: count("used"), idle: count("idle"), unknown: count("unknown"), settings: count("settings"), notInPlan: count("not-in-plan") },
   };

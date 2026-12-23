@@ -12,8 +12,8 @@ const { chromium } = createRequire(import.meta.url)("playwright");
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const OUT = process.env.AUDIT_OUT; // keeps the saved files and pictures, when set
 
-export async function start() {
-  const app = await startFixture();
+export async function start(app = null) {
+  app ??= await startFixture();
   const folder = await mkdtemp(path.join(tmpdir(), "usage-audit-"));
   const copy = path.join(folder, "extension");
   await cp(path.join(ROOT, "extension"), copy, { recursive: true });
@@ -21,13 +21,17 @@ export async function start() {
   // granted the fictional app up front. Nothing else differs from the real one.
   const manifest = JSON.parse(await readFile(path.join(copy, "manifest.json"), "utf8"));
   await writeFile(path.join(copy, "manifest.json"), JSON.stringify({ ...manifest, host_permissions: ["http://127.0.0.1/*"] }));
-  const context = await chromium.launchPersistentContext("", {
-    channel: "chromium", headless: true, acceptDownloads: true, viewport: { width: 1200, height: 900 },
-    args: [`--disable-extensions-except=${copy}`, `--load-extension=${copy}`, "--disable-background-timer-throttling", "--disable-renderer-backgrounding"],
-  });
-  const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker");
-  const extension = worker.url().replace(/\/background\.js$/, "");
   const errors = [];
+  let context, extension;
+  async function launch() {
+    context = await chromium.launchPersistentContext(path.join(folder, "profile"), {
+      channel: "chromium", headless: true, acceptDownloads: true, viewport: { width: 1200, height: 900 },
+      args: [`--disable-extensions-except=${copy}`, `--load-extension=${copy}`, "--disable-background-timer-throttling", "--disable-renderer-backgrounding"],
+    });
+    const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker");
+    extension = worker.url().replace(/\/background\.js$/, "");
+  }
+  await launch();
 
   async function open(file) {
     const page = await context.newPage();
@@ -37,8 +41,11 @@ export async function start() {
     return page;
   }
   return {
-    app, context, errors,
-    worker: () => context.serviceWorkers()[0],
+    app, errors,
+    get context() { return context; },
+    worker: () => context.serviceWorkers().find((worker) => worker.url().startsWith(extension)),
+    rules() { return this.worker().evaluate(async () => (await chrome.declarativeNetRequest.getSessionRules()).length); },
+    async restart() { await context.close(); await launch(); },
     async openPanel() {
       const panel = await open("panel.html");
       await panel.setViewportSize({ width: 420, height: 900 });
@@ -77,3 +84,10 @@ export function assertNothingPlanted(text, what) {
   const low = text.toLowerCase();
   for (const secret of PLANTED) assert.ok(!low.includes(secret), `${what} holds "${secret}": …${low.slice(Math.max(0, low.indexOf(secret) - 60), low.indexOf(secret) + 40)}…`);
 }
+export async function startScan(panel) {
+  await panel.waitForSelector("#allowed");
+  await panel.check("#allowed");
+  await panel.check("#longlived");
+  await panel.click('[data-do="scan"]');
+}
+export const opened = (panel, n) => panel.waitForFunction((least) => parseInt(document.querySelector(".live")?.textContent || "", 10) >= least, n, { timeout: 40000 });

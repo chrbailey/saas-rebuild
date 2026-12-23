@@ -1,8 +1,8 @@
 // The scan: which page to open next, what to keep from it, and when to stop.
 // The driver opens and reads pages; everything else here is plain data.
-import { accountIds, inScope, isRecordRoute, learnParams, linkRisk, screenKey } from "./routes.js";
-import { NO_NAME, classifyRoute, nameFromKey, screenName, tidy } from "./classify.js";
-import { knownWord, safeLabel, safePath } from "./words.js";
+import { accountIds, asksForPart, inScope, isRecordRoute, learnParams, linkRisk, screenKey } from "./routes.js";
+import { NO_NAME, classifyRoute, nameFromKey, readsLikeAFeature, screenName, tidy } from "./classify.js";
+import { safeLabel, safePath } from "./words.js";
 
 const LIMITS = { pages: 150, perParent: 25, pauseMs: 400, refusals: 2, errors: 3 };
 const SECRET_PARAM = /token|secret|password|passwd|session|csrf|xsrf|auth|signature|sig$|^sid$|^code$|api_?key/i;
@@ -11,13 +11,18 @@ export function createScan({ startUrl, scope, since = null, now = new Date().toI
   return {
     version: 1, scope, since, startedAt: now, finishedAt: null, status: "ready", accounts: [], params: {},
     queue: [{ href: startUrl, key: null, label: "", group: "", area: "nav" }],
-    pages: {}, seen: [], children: {}, skipped: {}, unopened: [], recordLinks: 0, notOpened: 0, opened: 0,
+    pages: {}, seen: [], children: {}, skipped: {}, unopened: [], partGroups: [], recordLinks: 0, notOpened: 0, opened: 0,
+    within: {}, // for each page, the pages whose text links to it
+    over: {},   // links left out because their page has too many
+    asked: {},  // menu entries that could be a feature or a customer
+    checked: [], // menu entries the admin has said yes or no to
+    lost: {},   // links that could not be found again after Chrome was closed
   };
 }
 
-function cleanUrl(href) {
+function cleanUrl({ href, route = false }) {
   const u = new URL(href);
-  if (!/^#!?\//.test(u.hash)) u.hash = "";
+  if ((!/^#!?\//.test(u.hash) && !route) || SECRET_PARAM.test(u.hash)) u.hash = "";
   for (const name of [...u.searchParams.keys()]) if (SECRET_PARAM.test(name)) u.searchParams.delete(name);
   return u.href;
 }
@@ -25,14 +30,14 @@ function cleanUrl(href) {
 function skip(scan, reason, link, key) {
   const list = (scan.skipped[reason] ||= []);
   const path = safePath(key);
-  if (list.length < 200 && !list.some((item) => item.path === path)) list.push({ label: safeLabel(link.text) || nameFromKey(key), path });
+  if (list.length < 200 && !list.some((item) => item.path === path)) list.push({ label: safeLabel(link.text) || nameFromKey(key), path, group: groupName(link.group) });
 }
 
 const keyOf = (scan, href) => screenKey(href, scan);
 const lastPart = (key) => key.split("?")[0].split(/[/#]/).pop();
 const parentOf = (key) => key.split("?")[0].replace(/[/#][^/#]*$/, "");
 const underRecords = (key) => classifyRoute("", parentOf(key)).type === "data";
-const groupName = (text) => (text && text.split(/\s+/).some((word) => knownWord(word.replace(/[^\p{L}]/gu, ""))) ? text : "");
+const groupName = (text) => (readsLikeAFeature(text) ? text : "");
 
 /** The name a link gives its screen. "/projects/zanzibar" could be a client, whatever the label says. */
 function linkName(link, key) {
@@ -63,13 +68,33 @@ function learn(scan, links) {
 }
 
 /**
- * Queue the links worth opening. `unsure(key, label)` hears of each menu entry
- * whose name could be a person or a customer; the name itself is not kept.
+ * Learn which part of every address is the customer's account number. The first
+ * page may show too few links to tell, so each page is asked until one does.
  */
-function takeLinks(scan, links, page, unsure) {
+function learnAccounts(scan, urls) {
+  if (scan.accounts.length) return;
+  scan.accounts = [...accountIds(urls.filter((href) => inScope(href, scan.scope)))];
+  if (!scan.accounts.length || !scan.opened) return;
+  const swap = (key) => key && key.split("/").map((part) => (scan.accounts.includes(part) ? ":account" : part)).join("/");
+  const rekey = (map) => Object.fromEntries(Object.entries(map).map(([key, value]) => [swap(key), value]));
+  for (const map of ["pages", "params", "children", "over", "asked", "within"]) scan[map] = rekey(scan[map]);
+  for (const page of Object.values(scan.pages)) Object.assign(page, { key: swap(page.key), alias: swap(page.alias), via: swap(page.via) });
+  for (const key of Object.keys(scan.within)) scan.within[key] = scan.within[key].map(swap);
+  for (const item of scan.queue) Object.assign(item, { key: item.href && item.key ? keyOf(scan, item.href) : swap(item.key), via: swap(item.via) });
+  scan.seen = scan.seen.map(swap);
+  scan.checked = scan.checked.map(swap);
+}
+
+/**
+ * Queue the links worth opening. `unsure(key, entry)` hears of each menu entry
+ * whose name could be a person or a customer; the name itself is not kept.
+ * Pages in `wanted` are opened again, because lost links were found on them.
+ */
+function takeLinks(scan, links, page, { unsure, wanted = new Set() }) {
   const seen = new Set(scan.seen);
   const nav = [];
   const rest = [];
+  const again = [];
   const inside = links.filter((link) => inScope(link.href, scan.scope)).map((link) => ({ ...link, key: keyOf(scan, link.href) }));
   // Links side by side that end in unlisted words are most likely records: clients, people, projects.
   const alike = new Map();
@@ -80,47 +105,81 @@ function takeLinks(scan, links, page, unsure) {
     const siblings = alike.get(parentOf(key));
     return area === "nav" ? underRecords(key) && siblings > 1 : underRecords(key) || (siblings > 2 && page?.type === "other" && parentOf(key) === page.key.split("?")[0]);
   };
+  const here = page?.key || "/";
   for (const link of inside) {
     const { key } = link;
-    const risk = linkRisk(link) || (new URL(link.href).hostname.startsWith("www.") && !scan.scope.host.startsWith("www.") ? "help" : null);
+    const group = groupName(link.group);
+    const menu = link.area === "nav";
+    const risk = linkRisk(link, scan.scope.host) || (new URL(link.href).hostname.startsWith("www.") && !scan.scope.host.startsWith("www.") ? "help" : null);
     if (risk) {
       if (risk !== "not-a-page") skip(scan, risk, link, key);
       continue;
     }
-    if (oneRecord(link)) { scan.recordLinks += 1; continue; }
-    const name = linkName(link, key);
-    if (name === NO_NAME && tidy(link.text)) unsure(key, tidy(link.text));
-    if (seen.has(key)) {
-      const queued = scan.queue.find((item) => item.key === key);
-      if (queued && !queued.href) queued.href = cleanUrl(link.href);
-      if (queued && queued.area !== "nav" && link.area === "nav") Object.assign(queued, { label: name, group: groupName(link.group), area: "nav" });
+    if (oneRecord(link)) {
+      // A record on the page is content, whatever else the page says.
+      if (!menu && page) page.blocks.push(key);
+      // "/products/gift-cards" in a menu is a feature, "/clients/zanzibar" is not. Only
+      // a person can tell. A long row of them is a list of clients or projects.
+      if (menu && !isRecordRoute(key) && tidy(link.text) && alike.get(parentOf(key)) <= 12) {
+        if (seen.has(key) || scan.checked.includes(key)) continue;
+        scan.asked[key] = group;
+        unsure(key, { label: tidy(link.text), href: cleanUrl(link), group });
+      } else scan.recordLinks += 1;
       continue;
     }
-    if (link.area !== "nav") {
-      const parent = page?.key || "/";
-      scan.children[parent] = (scan.children[parent] || 0) + 1;
-      if (scan.children[parent] > LIMITS.perParent) { seen.add(key); scan.notOpened += 1; continue; }
+    if (!menu && key !== here) {
+      const parents = (scan.within[key] ||= []);
+      if (parents.length < 8 && !parents.includes(here)) parents.push(here);
     }
+    const name = linkName(link, key);
+    if (menu && tidy(link.text) && name !== tidy(link.text) && !scan.checked.includes(key)) unsure(key, { label: tidy(link.text) });
+    if (wanted.has(key)) {
+      wanted.delete(key);
+      again.push({ href: cleanUrl(link), key, label: "", group: "", area: "again" });
+    }
+    if (seen.has(key)) {
+      const queued = scan.queue.find((item) => item.key === key && item.area !== "again");
+      if (queued && !queued.href) queued.href = cleanUrl(link);
+      if (queued && queued.area !== "nav" && menu) Object.assign(queued, { label: name, group, area: "nav" });
+      // The page was open before its menu entry was seen, such as the first page.
+      const opened = scan.pages[key];
+      if (opened && menu && !opened.menu) Object.assign(opened, { menu: true, group }, name === NO_NAME ? {} : { name, ...classifyRoute(name, key) });
+      continue;
+    }
+    if (!menu) {
+      // A link left out here can still be taken from a menu, or from another page.
+      if ((scan.children[here] || 0) >= LIMITS.perParent) {
+        if (Object.keys(scan.over).length < 500) scan.over[key] ||= { label: name, group: page?.group || "" };
+        continue;
+      }
+      scan.children[here] = (scan.children[here] || 0) + 1;
+    }
+    delete scan.over[key];
     seen.add(key);
-    (link.area === "nav" ? nav : rest).push({ href: cleanUrl(link.href), key, label: name, group: groupName(link.group), area: link.area });
+    (menu ? nav : rest).push({ href: cleanUrl(link), key, label: name, group, area: link.area, via: here });
   }
   scan.seen = [...seen];
   const firstRest = scan.queue.findIndex((item) => item.area !== "nav");
   scan.queue.splice(firstRest < 0 ? scan.queue.length : firstRest, 0, ...nav);
   scan.queue.push(...rest);
+  scan.queue.unshift(...again);
+  countLeftOut(scan);
 }
+const countLeftOut = (scan) => { scan.notOpened = Object.keys(scan.over).length + Object.keys(scan.lost).length; };
 
-const BLANK = { title: "", actions: [], tables: [], seats: [], fields: 0, switches: 0, rowLinks: 0, empty: false, content: false, filtered: null, hidden: false, settled: true };
+const BLANK = { title: "", actions: [], tables: [], seats: [], fields: 0, switches: 0, rowLinks: 0, empty: false, content: false, filtered: null, hidden: false, settled: true, blocks: [], controls: [], lock: null };
 
-function pageFrom(item, facts, key) {
+function pageFrom(scan, item, facts, key) {
   const name = nameOf(item, facts.title, key);
   return {
     key, name, group: item.group || "", ...classifyRoute(name === NO_NAME ? "" : name, key), status: "opened",
-    alias: null, title: safeLabel(facts.title), actions: [...new Set(facts.actions.map(safeLabel))].filter((a) => a && a !== "…").slice(0, 20),
-    fields: facts.fields, switches: facts.switches, rowLinks: facts.rowLinks, empty: facts.empty, content: Boolean(facts.content), filtered: facts.filtered, seats: facts.seats,
+    alias: null, menu: item.area === "nav" && Boolean(item.label), title: safeLabel(facts.title), actions: [...new Set(facts.actions.map(safeLabel))].filter((a) => a && a !== "…").slice(0, 20),
+    fields: facts.fields, switches: facts.switches, rowLinks: facts.rowLinks, empty: facts.empty, content: Boolean(facts.content), seats: facts.seats,
+    filtered: facts.filtered || (facts.url && asksForPart(facts.url, scan) ? "its address asks for part of the list" : null),
+    blocks: [...(facts.blocks || [])], controls: facts.controls || [], lock: facts.lock || null, via: item.via || null,
     hidden: facts.hidden, settled: facts.settled,
     tables: facts.tables.map((t) => ({
-      rows: t.rows, samples: t.samples, total: t.total, more: Boolean(t.more), headers: t.headers.map(safeLabel).filter(Boolean),
+      rows: t.rows, samples: t.samples, freshest: t.freshest || null, total: t.total, more: Boolean(t.more), headers: t.headers.map(safeLabel).filter(Boolean),
       columns: t.columns.map((c) => ({ ...c, header: safeLabel(c.header) || "Date" })),
     })),
   };
@@ -129,27 +188,29 @@ function pageFrom(item, facts, key) {
 /** Note a page that was not read, with the reason as its status. */
 function note(scan, item, status) {
   const key = item.key || "/";
-  scan.pages[key] = { ...pageFrom(item, BLANK, key), status };
+  scan.pages[key] = { ...pageFrom(scan, item, BLANK, key), status };
 }
 
+const stems = (name) => (name.toLowerCase().match(/\p{L}{3,}/gu) || []).map((word) => word.replace(/ies$/, "y").replace(/s$/, ""));
+
 /** File one page's facts and queue the links on it. */
-function record(scan, item, facts, unsure) {
-  if (!scan.accounts.length && !scan.opened) scan.accounts = [...accountIds([facts.url, ...facts.links.map((l) => l.href)].filter((h) => inScope(h, scan.scope)))];
+function record(scan, item, facts, context) {
+  learnAccounts(scan, [facts.url, ...facts.links.map((l) => l.href)]);
   scan.opened += 1;
   learn(scan, facts.links);
   const landed = keyOf(scan, facts.url);
   const key = item.key ? keyOf(scan, item.href) : landed;
-  if (!inScope(facts.url, scan.scope)) { skip(scan, "leaves-the-app", { text: item.label }, key); return; }
+  if (!inScope(facts.url, scan.scope)) { skip(scan, "leaves-the-app", { text: item.label, group: item.group }, key); return; }
   const outcome = [401, 403].includes(facts.status) || facts.denied ? "denied" : facts.locked || linkRisk({ href: facts.url }) === "not-in-plan" ? "locked" : "opened";
   scan.seen = [...new Set([...scan.seen, key])];
   if (landed !== key && outcome === "opened") {
-    const target = scan.pages[landed] || Object.values(scan.pages).find((p) => p.alias === landed) || scan.queue.find((entry) => entry.key === landed);
+    const target = scan.pages[landed] || Object.values(scan.pages).find((p) => p.alias === landed) || scan.queue.find((entry) => entry.key === landed && entry.label);
     if (target) {
-      // Several addresses that land on one page are one feature. A menu entry
-      // that only leads home is a feature the scan could not see, so it is listed.
+      // Several addresses for one page are one feature: "Old orders" opens "Orders".
+      // A menu entry with another name is a feature the scan could not see, so it is listed.
       const goal = target.name || target.label;
-      const home = target.key === Object.keys(scan.pages)[0] || classifyRoute(goal, landed).type === "home";
-      if (home && item.area === "nav" && item.label && item.label !== goal && classifyRoute(item.label, key).type !== "home") {
+      const same = stems(item.label || "").some((word) => stems(goal).includes(word));
+      if (item.area === "nav" && item.label && !same && classifyRoute(item.label, key).type !== "home") {
         note(scan, { ...item, key }, "elsewhere");
         scan.pages[key].opens = goal;
       }
@@ -159,16 +220,17 @@ function record(scan, item, facts, unsure) {
   scan.seen = [...new Set([...scan.seen, landed])];
   let page = null;
   if (!isRecordRoute(key)) {
-    page = pageFrom(item, facts, key);
+    page = pageFrom(scan, item, facts, key);
     page.status = outcome;
     if (landed !== key && outcome === "opened" && !isRecordRoute(landed)) page.alias = landed;
     // A second look keeps the name the menu gave.
     const before = scan.pages[key];
-    if (before && !item.label) for (const part of ["name", "group", "type", "kind"]) page[part] = before[part];
+    if (before && !item.label) for (const part of ["name", "group", "menu", "type", "kind", "via"]) page[part] = before[part];
     scan.pages[key] = page;
   }
   scan.unopened = [...new Set([...scan.unopened, ...facts.unopened.map(safeLabel)])].filter((l) => l && !l.includes("…")).slice(0, 60);
-  takeLinks(scan, facts.links, page, unsure);
+  scan.partGroups = [...new Set([...scan.partGroups, ...(facts.partGroups || []).map(groupName)])].filter(Boolean);
+  takeLinks(scan, facts.links, page, context);
 }
 
 /** Add a page the admin opened by hand, for menus that have no address. */
@@ -179,73 +241,107 @@ export function addPage(scan, facts, unsure = () => {}) {
   const key = keyOf(scan, facts.url);
   if (isRecordRoute(key)) throw new Error("This page shows one record. Open the list it came from.");
   scan.queue = scan.queue.filter((item) => item.key !== key);
-  record(scan, { href: facts.url, key, label: "", group: "", area: "main" }, facts, unsure);
+  record(scan, { href: facts.url, key, label: "", group: "", area: "main" }, facts, { unsure });
   return scan.pages[key];
+}
+
+/** The admin looked at a menu name that was not kept. `label` is null when it is not a feature. */
+export function settleName(scan, key, { label = null, href = null, group = "" } = {}) {
+  scan.checked = [...new Set([...scan.checked, key])];
+  const asked = key in scan.asked;
+  delete scan.asked[key];
+  if (!label) return;
+  const page = scan.pages[key];
+  if (page) Object.assign(page, { name: label, menu: true, ...classifyRoute(label, key) });
+  for (const item of scan.queue) if (item.key === key) item.label = label;
+  if (asked && href && !page && !scan.seen.includes(key)) {
+    scan.seen.push(key);
+    scan.queue.unshift({ href, key, label, group, area: "nav", via: "/" });
+  }
 }
 
 /** What the app is asking for in place of a page, if anything. */
 const asking = (facts) => (facts?.login ? "signed-out" : facts?.captcha ? "challenged" : facts?.status === 429 ? "too-fast" : null);
 
+/** The pages on which waiting links without an address were found, and the pages those were found on. */
+function pagesToReopen(scan) {
+  const wanted = new Set();
+  const visit = (key) => {
+    if (!key || wanted.has(key)) return;
+    wanted.add(key);
+    visit(scan.pages[key]?.via);
+  };
+  for (const item of scan.queue) if (!item.href) visit(item.via);
+  return wanted;
+}
+
 /**
  * Open what is waiting until nothing is left or something stops the scan.
  * Addresses can hold names, so they are not saved for good. When the browser was
  * closed in between, `from` (or the front page) is opened to find them again.
+ *
+ * A page stays in the queue until it is read or given up, so a closed panel loses
+ * nothing. `held` marks a page to come back to:
+ * - `left`: it sent the scan to another site. One such page is an outside link;
+ *   two in a row are most likely a sign-in page.
+ * - `asked`: it asked for a sign-in or a robot check, also after the person did
+ *   that. If the next page reads well, only this page is odd.
  */
 export async function runScan(scan, driver, { onProgress = async () => {}, shouldStop = () => false, unsure = () => {}, from = null, limits = {} } = {}) {
   const max = { ...LIMITS, ...limits };
   let refusals = 0;
-  // Pages that sent the scan to another site. One is an outside link; two in a
-  // row are most likely a sign-in page, so both are kept to try again.
-  const away = [];
-  // A page that asked for a sign-in or a robot check twice. If the next page reads
-  // well, only this page is odd, and the scan goes on without it.
-  const odd = [];
   const failed = [];
-  const leave = (item) => skip(scan, "leaves-the-app", { text: item.label }, item.key || "/");
-  const drop = (item) => note(scan, item, "unread");
+  const front = from || `${scan.scope.protocol}//${scan.scope.host}/`;
+  const leave = (item) => skip(scan, "leaves-the-app", { text: item.label, group: item.group }, item.key || "/");
+  const giveUp = (item) => (item.area === "again" ? null : item.left ? leave(item) : note(scan, item, "unread"));
   const stop = (status) => { scan.status = status; };
+  const take = (item) => { scan.queue = scan.queue.filter((entry) => entry !== item); };
+  const hold = (item, why) => Object.assign(item, why, { held: true });
+  const held = () => scan.queue.filter((item) => item.held);
+  scan.queue = scan.queue.filter((item) => item.href || item.area !== "again");
+  for (const item of scan.queue) delete item.held;
+  const wanted = pagesToReopen(scan);
   if (scan.queue.some((item) => !item.href) || (scan.status === "no-menu" && !scan.queue.length)) {
-    scan.queue = [{ href: from || `${scan.scope.protocol}//${scan.scope.host}/`, key: null, label: "", group: "", area: "nav" }, ...scan.queue.filter((item) => item.key)];
+    scan.queue = [{ href: front, key: null, label: "", group: "", area: "nav" }, ...scan.queue.filter((item) => item.key)];
   }
   scan.status = "running";
   while (scan.status === "running") {
-    if (!scan.queue.length) {
-      if (Object.keys(scan.pages).length > 1 || scan.seen.length > 1) stop("done");
-      else if (odd.length) stop(odd[0].why);
-      else if (away.length) stop("left-the-app");
-      else stop("no-menu");
+    const item = scan.queue.find((entry) => entry.href && !entry.held);
+    if (!item) {
+      // Before the last odd pages are given up, make sure the person is signed in.
+      const why = held().find((entry) => entry.why)?.why;
+      if (why && asking(await driver.visit(front).catch(() => null))) { stop(why); break; }
+      for (const lost of scan.queue.filter((entry) => !entry.href)) {
+        // Its address was not found again.
+        take(lost);
+        if (lost.area === "nav" && !scan.pages[lost.key]) note(scan, lost, "queued");
+        else scan.lost[lost.key] = { label: lost.label };
+      }
+      countLeftOut(scan);
+      const read = Object.values(scan.pages).some((page) => page.status !== "error");
+      if (read && (Object.keys(scan.pages).length > 1 || scan.seen.length > 1)) stop("done");
+      else stop(why || (held().length ? "left-the-app" : "no-menu"));
       break;
     }
     if (shouldStop()) { stop("paused"); break; }
     if (scan.opened >= max.pages) { stop("page-limit"); break; }
-    const item = scan.queue[0];
-    if (!item.href) {
-      // Its address was not found again.
-      scan.queue.shift();
-      if (item.area === "nav" && !scan.pages[item.key]) note(scan, item, "queued");
-      else scan.notOpened += 1;
-      continue;
-    }
-    // The page stays on the list until it is read, so a closed panel loses nothing.
     await onProgress(scan, item);
     let facts = null;
     try { facts = await driver.visit(item.href); } catch (error) { if (error?.fatal) { stop("tab-closed"); break; } }
-    scan.queue = scan.queue.filter((entry) => entry !== item);
     const ask = asking(facts);
     if (facts?.left) {
       scan.opened += 1;
-      if (item.left) leave(item);
-      else away.push({ ...item, left: true });
-      if (away.length > 1) stop("left-the-app");
+      if (item.left) { take(item); giveUp(item); } else hold(item, { left: true });
+      if (held().filter((entry) => entry.left).length > 1) stop("left-the-app");
     } else if (ask) {
-      if (item.asked && !odd.length) odd.push({ ...item, why: ask });
-      else {
-        scan.queue.unshift(...odd.splice(0), { ...item, asked: true });
-        stop(ask);
-      }
+      // The first such page stops the scan. For the next one the front page tells whether the person is still signed in.
+      const known = item.asked || (ask !== "too-fast" && held().some((entry) => entry.asked) && !asking(await driver.visit(front).catch(() => ({ login: true }))));
+      hold(item, { asked: true, why: ask });
+      if (!known) stop(ask);
     } else if (!facts || facts.status >= 500) {
+      take(item);
       scan.opened += 1;
-      note(scan, item, "error");
+      if (item.area !== "again") note(scan, item, "error");
       failed.push(item);
       if (failed.length >= max.errors) {
         // One more try for each, after the person has checked the connection.
@@ -253,16 +349,22 @@ export async function runScan(scan, driver, { onProgress = async () => {}, shoul
         stop("not-loading");
       }
     } else {
+      take(item);
       failed.length = 0;
-      away.splice(0).forEach(leave);
-      odd.splice(0).forEach(drop);
+      for (const odd of held()) { take(odd); giveUp(odd); }
       refusals = [401, 403].includes(facts.status) ? refusals + 1 : 0;
-      record(scan, item, facts, unsure);
+      if (item.area === "again") {
+        scan.opened += 1;
+        takeLinks(scan, facts.links, scan.pages[item.key], { unsure, wanted });
+      } else if ([404, 410].includes(facts.status) && !facts.links.length && !facts.tables.length) {
+        scan.opened += 1;
+        note(scan, item, "error");
+      } else record(scan, item, facts, { unsure, wanted });
       if (refusals >= max.refusals) stop("refused");
     }
     if (scan.status === "running" && max.pauseMs) await new Promise((resolve) => setTimeout(resolve, max.pauseMs));
   }
-  if (scan.status === "done") { away.forEach(leave); odd.forEach(drop); } else scan.queue.unshift(...odd, ...away);
+  if (scan.status === "done") for (const item of held()) { take(item); giveUp(item); }
   scan.finishedAt = new Date().toISOString();
   await onProgress(scan, null);
   return scan;

@@ -93,23 +93,35 @@ export function buildJobs(rows) {
   }).sort((a, b) => (a.id === "other-work") - (b.id === "other-work") || b.steps.length - a.steps.length);
 }
 
+// Links in a menu that were left closed on purpose may still be features in use.
+const LEFT_CLOSED = ["changes-data", "leaves-the-app"];
+
 /**
  * Things to stop paying for: whole modules that are idle and that a person said
  * nobody needs, and empty seats. `confirm` holds idle modules still to be answered.
+ * A module counts only when the scan saw all of it, also the pages linked inside it.
  */
-export function cancelCandidates(rows, seats) {
+export function cancelCandidates(rows, seats, scan = {}) {
+  const group = new Map(rows.map((row) => [row.key, row.group]));
+  const within = scan.within || {};
+  /** The modules a page belongs to: its own in the menu, or those of the pages that link to it. */
+  const modulesOf = (key, seen = new Set()) => {
+    if (seen.has(key)) return [];
+    seen.add(key);
+    return group.get(key) ? [group.get(key)] : (within[key] || []).flatMap((parent) => modulesOf(parent, seen));
+  };
   const groups = new Map();
   for (const row of rows) {
-    if (!row.group || !["used", "idle", "unknown"].includes(row.bucket)) continue;
-    if (!groups.has(row.group)) groups.set(row.group, []);
-    groups.get(row.group).push(row);
+    if (!["used", "idle", "unknown"].includes(row.bucket)) continue;
+    for (const name of new Set(modulesOf(row.key))) groups.set(name, [...(groups.get(name) || []), row]);
   }
+  const open = new Set([...(scan.partGroups || []), ...LEFT_CLOSED.flatMap((reason) => (scan.skipped?.[reason] || []).map((item) => item.group)), ...Object.values(scan.over || {}).map((item) => item.group), ...(scan.closedGroups || [])].filter(Boolean));
   const cancel = [];
   const confirm = [];
-  for (const [group, members] of groups) {
-    if (members.length < 2 || !members.every((r) => r.bucket === "idle" && (r.answer || "fine") === "fine")) continue;
-    if (members.every((r) => r.answer)) cancel.push({ what: group, basis: `Every screen in this part is idle, and you said nobody needs them: ${listing(members.map((r) => r.name))}.` });
-    else confirm.push(group);
+  for (const [name, members] of groups) {
+    if (open.has(name) || members.length < 2 || !members.every((r) => r.bucket === "idle" && (r.answer || "fine") === "fine")) continue;
+    if (members.every((r) => r.answer)) cancel.push({ what: name, basis: `Every screen in this part is idle, and you said nobody needs them: ${listing(members.map((r) => r.name))}.` });
+    else confirm.push(name);
   }
   const spare = Math.max(0, ...seats.map((s) => s.total - s.used));
   if (spare > 0) cancel.push({ what: `${spare} unused seat${spare === 1 ? "" : "s"}`, basis: "The billing page shows more seats paid for than assigned." });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { classifyRoute, nameFromKey, screenName } from "../../extension/lib/classify.js";
+import { classifyRoute, nameFromKey, recordsWork, screenName } from "../../extension/lib/classify.js";
 
 test("a set-up list is never mistaken for a list of work done", () => {
   const cases = [
@@ -19,7 +19,15 @@ test("a person's name in a menu does not become a screen name", () => {
   assert.equal(screenName("Zanzibar Holdings", "/zz9"), "Unnamed screen");
   assert.equal(screenName("Ottoline Vex", "/u/ottoline-vex"), "Unnamed screen", "an address can hold the same name");
   assert.equal(screenName("Zanzibar", "/projects/zanzibar"), "Unnamed screen");
+  for (const name of ["Siobhan O'Connor", "Perpetua R. Lunt", "Vex & O’Neill", "Bill Frost", "Mark Vex"]) assert.equal(screenName(name, "/p/" + name.toLowerCase().replace(/\W+/g, "-")), "Unnamed screen", name);
+  for (const name of ["Chart of accounts", "Today's sales", "Time & expenses", "Quotes / estimates", "Sales hub"]) assert.equal(screenName(name, "/zz9"), name);
   assert.equal(screenName("Inbox 12", "/inbox"), "Inbox");
   assert.equal(screenName("Lease abstracts", "/abstracts"), "Lease abstracts");
   assert.equal(nameFromKey("/contacts/:account/objects/0-3/list"), "Objects");
+});
+
+test("lists that grow with work are told apart from lists of people and things", () => {
+  for (const name of ["Invoices", "Sales orders", "Tickets", "Campaigns", "Pay runs"]) assert.equal(recordsWork(name), true, name);
+  for (const name of ["Employees", "Vendors", "Products", "Assets", "Leases", "Contracts", "Warehouses", "Kudos"]) assert.equal(recordsWork(name), false, name);
+  assert.equal(recordsWork("Unnamed screen", "/ap/bills"), true);
 });

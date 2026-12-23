@@ -1,6 +1,6 @@
 // Addresses: which app a page belongs to, one stable key per screen, and which
 // links must never be opened. Pure functions; no browser APIs.
-import { knownWord, maskKey } from "./words.js";
+import { code, knownWord, maskKey } from "./words.js";
 
 // One sign-in here covers mail, files, and chat, so only the exact address counts.
 const SHARED_SUITES = new Set(["google.com", "microsoft.com", "office.com", "live.com", "office365.com", "amazon.com", "apple.com", "yahoo.com", "zoho.com", "sharepoint.com"]);
@@ -38,10 +38,10 @@ function decode(segment) {
 
 function looksLikeId(segment) {
   if (/^\d-\d{1,9}$/.test(segment)) return false; // HubSpot object types: 0-1, 0-3, 2-1234567
+  if (/^1099$|1099[-_]|[-_]1099/.test(segment)) return false; // the tax form, a real feature name
   if (/^\d+$/.test(segment)) return true;
   if (/[@\s,:]/.test(segment) || segment.length > 60) return true;
   if (/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(segment)) return true;
-  if (/1099/.test(segment)) return false; // the tax form, a real feature name
   if (/^[a-z]{1,8}[-_]\d{2,}$/i.test(segment)) return true;
   const groups = segment.match(/\d+/g) || [];
   return segment.length >= 8 && !/[-_.]/.test(segment) && (groups.length >= 2 || groups.some((g) => g.length >= 5))
@@ -56,33 +56,43 @@ function rawSegments(url) {
 /** Signing in and out is not a feature of the app. */
 export const isSignIn = (key) => /^\/(.*\/)?(log[-_]?(in|out|off)|sign[-_]?(in|out|on|off|up)|sso|saml|oauth2?|authenticate|mfa|2fa|(forgot|reset)[-_]password)([/?#]|$)/i.test(key);
 
-/** Segments that name the customer's account rather than a screen or record. */
+/**
+ * Codes of the segments that name the customer's account rather than a screen
+ * or a record. A workspace can be called after a person, so only codes leave here.
+ */
 export function accountIds(urls) {
   const before = new Map();
   const first = new Map();
+  const holds = new Map();
   const paths = [...new Set(urls)].map(rawSegments).filter((s) => s.length);
   for (const segments of paths) {
     first.set(segments[0], (first.get(segments[0]) || 0) + 1);
+    for (const segment of new Set(segments)) if (looksLikeId(segment)) holds.set(segment, (holds.get(segment) || 0) + 1);
     segments.forEach((segment, i) => {
       if (!looksLikeId(segment)) return;
       if (!before.has(segment)) before.set(segment, new Set());
       before.get(segment).add(segments[i - 1] ?? "");
     });
   }
-  const found = new Set([...before].filter(([, contexts]) => contexts.size >= 4).map(([segment]) => segment));
+  // The same number under four menus, or under every menu when there are only a few.
+  const found = new Set([...before].filter(([segment, contexts]) => contexts.size >= 4 || (contexts.size >= 2 && paths.length >= 3 && holds.get(segment) === paths.length)).map(([segment]) => segment));
   for (const [segment, count] of first) {
     const named = segment.split(/[-_.]/).every((part) => knownWord(part));
     if (count >= 5 && count >= paths.length * 0.8 && (looksLikeId(segment) || !named)) found.add(segment);
   }
-  return found;
+  return new Set([...found].map((segment) => code(segment.toLowerCase())));
 }
 
 const VIEW_PARAMS = new Set(["view", "tab", "section", "type", "module", "report"]);
-const OWNER_ID = /^(account|org|organization|tenant|portal|workspace|company|realm|client|user|session)_?id$/i;
+const OWNER_ID = /^(account|org|organization|tenant|portal|workspace|company|realm|client|user|session|menu|action|module|view|screen|page)_?id$/i;
+// "#menu_id=98&action=132" names a screen just as "?action=132" does.
+const hashQuery = (u) => (/^#!?[\w.-]+=/.test(u.hash) ? new URLSearchParams(u.hash.replace(/^#!?/, "")) : []);
+const paramsOf = (u) => [...u.searchParams, ...hashQuery(u)];
+const plainHash = (u) => (/^#!?[^/!=&?]+(\/[^=&?]*)?$/.test(u.hash) ? u.hash.replace(/^#!?/, "") : "");
 
 function pathKey(path, accounts) {
   const segments = path.split("/").filter(Boolean).map(decode).map((segment) => {
-    if (accounts.has(segment)) return ":account";
+    if (accounts.size && accounts.has(code(segment.toLowerCase()))) return ":account";
     return looksLikeId(segment) ? ":id" : segment.toLowerCase();
   });
   return "/" + segments.join("/");
@@ -102,9 +112,11 @@ export function routeKey(url, accounts = new Set(), params = {}) {
     if (inner && inner.pathname !== "/") key = (key === "/" ? "/" : key) + "#" + pathKey(inner.pathname, accounts);
   }
   const told = params[maskKey(key)] || [];
+  // "/app#invoices" is a screen only where the menu itself uses such addresses.
+  if (told.includes("#") && plainHash(u)) key += "#" + pathKey(plainHash(u), accounts);
   const kept = [];
   let record = false;
-  for (const [raw, value] of u.searchParams) {
+  for (const [raw, value] of paramsOf(u)) {
     const name = raw.toLowerCase();
     if (name === "rectype" && /^\d{1,6}$/.test(value)) kept.push(`rectype=${value}`);
     else if (VIEW_PARAMS.has(name) && /^[a-z][a-z_-]{1,30}$/i.test(value)) kept.push(`${name}=${value.toLowerCase()}`);
@@ -118,27 +130,46 @@ export function routeKey(url, accounts = new Set(), params = {}) {
 /** The key that is kept: routeKey() with every unlisted word replaced by a code. */
 export const screenKey = (url, { accounts = [], params = {} } = {}) => maskKey(routeKey(url, new Set(accounts), params));
 
+const SCREEN_ID = /^(menu|action|module|view|screen|page)_?id$/i;
 // Filters, sorting, paging, people, and bookkeeping never make a new screen.
 const SAME_SCREEN = /^(status|state|sort.*|order|order_?by|dir|direction|filters?|q|query|search|date.*|from|to|since|until|period|range|lang.*|locale|theme|page_?(no|num|number|size)|per_?page|limit|offset|cursor|start|ref|referrer|source|src|whence|sc|ts?|v|utm_.*|return.*|redirect.*|next|back|continue|owner|assignee|user|email|contact|customer|.*(token|secret|session|csrf|xsrf|auth|signature|key))$/i;
 
 /** Which parameters tell menu entries at one address apart, such as ?type= in NetSuite. */
 export function learnParams(links, accounts, params = {}) {
   const groups = new Map();
-  for (const { href, text, area } of links) {
+  for (const { href, text, area, route } of links) {
     const u = parse(href);
     if (!u || area !== "nav" || !/\p{L}{2}/u.test(text) || /^(next|prev(ious)?|first|last)\b/i.test(text)) continue;
     const path = maskKey(routeKey(href, accounts).split("?")[0]);
     if (!groups.has(path)) groups.set(path, []);
-    groups.get(path).push({ text, values: new Map([...u.searchParams].map(([name, value]) => [name.toLowerCase(), value])) });
+    groups.get(path).push({ text, hash: route ? plainHash(u) : "", values: new Map(paramsOf(u).map(([name, value]) => [name.toLowerCase(), value])) });
   }
   const learned = { ...params };
   for (const [path, entries] of groups) {
     if (new Set(entries.map((e) => e.text)).size < 2) continue;
-    const names = [...new Set(entries.flatMap((e) => [...e.values.keys()]))].filter((name) => /^[a-z][\w.-]{0,39}$/.test(name) && !SAME_SCREEN.test(name) && !/^([a-z]+_?)?id$/.test(name)
+    const names = [...new Set(entries.flatMap((e) => [...e.values.keys()]))].filter((name) => /^[a-z][\w.-]{0,39}$/.test(name) && !SAME_SCREEN.test(name) && (!/^([a-z]+_?)?id$/.test(name) || SCREEN_ID.test(name))
       && new Set(entries.map((e) => e.values.get(name) || "")).size > 1);
+    if (new Set(entries.map((e) => e.hash)).size > 1) names.push("#");
     if (names.length) learned[path] = [...new Set([...(learned[path] || []), ...names])];
   }
   return learned;
+}
+
+// These say how a list is drawn or where the reader came from, not what is on it.
+const BOOKKEEPING = /^(sort.*|order|order_?by|dir|direction|page|page_?(no|num|number|size|index)|p|per_?page|limit|offset|cursor|start|lang.*|locale|theme|ref|referrer|src|whence|sc|ts?|v|version|utm_.*|_gl|return.*|redirect.*|next|back|continue|layout|display|cids|model|view_?type|module|app|script|deploy|compid|rectype|(menu|action|page)(_?id)?|(account|org|organization|tenant|portal|workspace|company|realm)(_?id)?|.*(token|secret|session|csrf|xsrf|auth|signature|key))$/i;
+const PICKS = /(stage|status|state|region|owner|assign|category|priority|source|channel|team|filter|query|search|tag|segment|date|period|year|month)/i;
+const WHOLE_VIEW = /^(all|any|list|table|grid|board|kanban|cards?|default|index|main|overview|0|false|no)$|(^|[-_])all($|[-_])/i;
+
+/** Does the address itself ask for part of a list, such as ?assignee=me? */
+export function asksForPart(url, { accounts = [], params = {} } = {}) {
+  const u = parse(url);
+  if (!u) return false;
+  const told = params[maskKey(routeKey(url, new Set(accounts)).split("?")[0].split("#")[0])] || [];
+  return paramsOf(u).some(([raw, value]) => {
+    const name = raw.toLowerCase();
+    if (!value.trim() || BOOKKEEPING.test(name) || WHOLE_VIEW.test(value)) return false;
+    return !told.includes(name) || PICKS.test(name);
+  });
 }
 
 export const isRecordRoute = (key) => /(^|[/?&]):id(?=$|[/?&#])/.test(key);
@@ -147,27 +178,29 @@ export const isRecordRoute = (key) => /(^|[/?&]):id(?=$|[/?&#])/.test(key);
 const split = (text) => text.replace(/([a-z])([A-Z])/g, "$1-$2").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 const set = (text) => new Set(text.split(/\s+/));
 
-const SIGN_OUT = /(logout|logoff|signout|(^|[^a-z])(log[-_]out|log[-_]off|sign[-_]?out|sign[-_]?off|end[-_]?session|change[-_]?role|switch[-_]?(user|account|role|company|workspace|org|organi[sz]ation|team)|leave[-_](account|workspace|company|org|organi[sz]ation|team|session)|impersonate|masquerade|sudo|(log|sign)[-_]?in[-_]?as))([^a-z]|$)/i;
+const SIGN_OUT = /(logout|logoff|signout|(^|[^a-z])(log[-_]out|log[-_]off|sign[-_]?out|sign[-_]?off|end[-_]?session|change[-_]?role|switch[-_]?(user|account|role|company|workspace|org|organi[sz]ation|team)|(leave|switch)[-_](account|workspace|company|org|organi[sz]ation|team|session|store|location)|session[/_-](extend|end)|impersonate|masquerade|sudo|(log|sign)[-_]?in[-_]?as))([^a-z]|$)/i;
 const SIGN_OUT_TEXT = /^((log|sign) ?(me )?(out|off)\b|(exit|quit)$|(leave|switch) (this |my )?(account|workspace|company|organi[sz]ation|team|session|user|role)\b|(log|sign) ?in as\b|impersonate\b)/i;
 // These verbs mean "act now" wherever they stand: /invoices/bulk-delete, ?operation=delete.
-const ALWAYS = set("delete remove destroy erase purge wipe discard terminate disconnect uninstall deactivate revoke downgrade unpublish unsubscribe");
+const ALWAYS = set("delete remove destroy erase purge wipe discard terminate disconnect uninstall deactivate revoke downgrade unpublish unsubscribe unlink suspend rotate synchronize synchronise reactivate rollover rollback finalise migrate flush");
 // These mean it when they come first, even in a longer name: /send-invoice.
-const ACTS = set("approve reject send resend rerun execute publish unarchive merge void refund cancel restore reset enable disable activate launch resume submit trigger duplicate clone buy checkout decline confirm lock unlock toggle retry finalize rebuild reindex reprocess regenerate recalculate dismiss runnow");
+const ACTS = set("approve reject send resend rerun execute publish unarchive merge void refund cancel restore reset enable disable activate launch resume submit trigger duplicate clone buy checkout decline confirm lock unlock toggle retry finalize rebuild reindex reprocess regenerate recalculate recalc dismiss runnow acknowledge accept renew opt switch switcher");
 // These also start ordinary names (/pay-runs, /close-tasks), so they count only alone or as "run-now".
-const ACTS_ALONE = /^(run|pay|charge|start|stop|pause|sync|convert|archive|subscribe|accept|complete|close|reopen|install|post|process|generate|purchase|empty|clear)([-_](all|now|selected|this|it))?$/i;
+const ACTS_ALONE = /^(run|pay|charge|start|stop|pause|sync|convert|archive|subscribe|accept|complete|close|reopen|install|post|process|generate|purchase|empty|clear|load|connect|reconnect|authori[sz]e|punch|on|off)([-_](all|now|selected|this|it))?$/i;
 // A one-time token is only needed by an address that does something.
 const ONE_TIME = /^(_?csrf\w*|_?xsrf\w*|atl_token|authenticity_token|_?wpnonce|nonce|sesskey|form_key)$/i;
 // "Close period" changes the books. "Close tasks" is a list.
-const ACTS_ON = /^(run|close|reopen|clear|reset|start|stop|process|lock)-(payroll|accounts?|periods?|month|quarter|year|books?|cache|data|session|import|export|sync)$/;
+const ACTS_ON = /^(run|close|reopen|clear|reset|start|stop|process|lock)-(payroll|accounts?|periods?|month|quarter|year|books?|cache|data|session|import|export|sync)$|^(change|switch)-(plan|language|locale|currency|theme|view)$|^(end|start|claim)-(trial|tour|offer|subscription)$|^apply-(updates?|changes|coupon|discount)$|^release-(holds?|funds|payments?)$|^(clock|punch|opt)-(in|out)$|^go-live$/;
+// "/locale/fr" stores a new language for the person signed in.
+const LANGUAGE = /(^|\/)(change-|set-|switch-)?(locale|lang|language)\/[a-z]{2}([-_][a-z]{2})?(\/|$)/i;
 // With "all" or "bulk" in the same name they act on many records at once: /email-all, /mass-update.
-const ACTS_ON_ALL = set("read email mail message notify remind call text mark empty clear archive close run pay charge start stop pause sync convert accept complete reopen post process generate assign reassign move copy update edit import");
+const ACTS_ON_ALL = set("read email mail message notify remind call text mark empty clear archive close run pay charge start stop pause sync convert accept complete reopen post process generate assign reassign move copy update edit import fulfill fulfil");
 
 function acts(segment) {
   const words = split(segment.replace(/\.\w+$/, ""));
   const [first, second] = words;
   if (!first) return false;
-  return words.some((w) => ALWAYS.has(w)) || (first === "set" && second !== "up") || segment.toLowerCase() === "now" || ACTS_ON.test(words.join("-")) || ACTS.has(first) || ACTS_ALONE.test(segment.replace(/\.\w+$/, "")) || (words.length > 1 && (first === "mark" || first === "empty"))
-    || (words.includes("all") && ACTS_ON_ALL.has(first)) || (/^(bulk|mass)$/.test(first) && (ACTS_ON_ALL.has(second) || ACTS.has(second)));
+  return words.some((w) => ALWAYS.has(w)) || (first === "set" && second !== "up") || words.at(-1) === "now" || ACTS_ON.test(words.join("-")) || ACTS.has(first) || ACTS_ALONE.test(segment.replace(/\.\w+$/, "")) || (words.length > 1 && (first === "mark" || first === "empty"))
+    || (words.includes("all") && ACTS_ON_ALL.has(first)) || (/^(bulk|mass|batch)$/.test(first) && (ACTS_ON_ALL.has(second) || ACTS.has(second)));
 }
 const FORMS = set("new create add import edit compose upload copy invite");
 const FILES = set("export download print");
@@ -182,12 +215,16 @@ const RISKY_TEXT = new RegExp("^(" + [
   "(delete|remove|disconnect|uninstall|deactivate|revoke|downgrade|unsubscribe|terminate)\\b", "empty (the |your )?(trash|bin|recycle)", "mark .*\\b(read|paid|done|complete|sent)\\b",
   "(send|approve|reject|publish|run|buy|purchase|pay|reset|restore)( now| all| more)?$", "cancel (my |your )?(plan|subscription|account)\\b",
   "(run|close|reopen|clear|start|stop|process|lock) (the |this |your |my )?(payroll|account|period|month|quarter|year|books?|cache|session)$", "back ?up now$", "(rebuild|re-?index|dismiss|save)\\b", "(connect|reconnect|authori[sz]e)$",
+  "(suspend|unlink|rotate|reactivate|flush|migrate|acknowledge|synchroni[sz]e|finali[sz]e|roll ?over|roll back|release hold)\\b", "switch to\\b", "(go live|(opt|clock|punch) ?(in|out)|end (my |the )?trial)$", "(update|apply|renew|schedule|post|fulfil+) (now|all|updates?)$",
   "(run|execute|sync|start) (?!(history|rates?|page|here|sheets?|books?|log)\\b)\\w",
   "(e-?mail|send|text|message|notify|remind|call|archive|close|clear|approve|pay|reset|sync|run|mark)\\b.*\\ball\\b",
 ].join("|") + ")", "i");
 
-/** Why a link must not be opened, or null when opening it only shows a screen. */
-export function linkRisk({ href, text = "" }) {
+/**
+ * Why a link must not be opened, or null when opening it only shows a screen.
+ * `own` is the app's own host: an app can live at "support.example.com".
+ */
+export function linkRisk({ href, text = "", area = "" }, own = "") {
   const u = parse(href);
   if (!u || !/^https?:$/.test(u.protocol)) return "not-a-page";
   const label = String(text).trim();
@@ -197,12 +234,14 @@ export function linkRisk({ href, text = "" }) {
   const segments = path.split(/[/?]/).filter(Boolean);
   const anchor = hashPath ? [] : decode(u.hash).split(/[#!/?]/).filter(Boolean); // "#invoices/delete/5"
   const words = segments.map((s) => split(s)[0] || "");
-  if (RISKY_TEXT.test(label) || [...segments, ...anchor].some(acts)) return "changes-data";
+  // "Purchase" in a menu is the purchasing module. Anywhere else it may buy something.
+  const module = area === "nav" && /^purchase$/i.test(label);
+  if ((!module && RISKY_TEXT.test(label)) || LANGUAGE.test(path) || [...segments, ...anchor].some((s) => acts(s) && !(module && /^purchase$/i.test(s)))) return "changes-data";
   let reason = null;
   for (const [raw, value] of u.searchParams) {
     const name = raw.toLowerCase();
     const off = /^(|0|false|no|off)$/i.test(value);
-    if (ONE_TIME.test(name) || (!off && name === "set")) return "changes-data";
+    if (ONE_TIME.test(name) || (!off && name === "set") || /^mark_/.test(name) || (name === "archive" && /^(1|true|yes)$/i.test(value))) return "changes-data";
     if (!off && (ACTS.has(name) || ALWAYS.has(name) || (COMMANDS.has(name) && acts(value)))) return "changes-data";
     if (!FREE_TEXT.test(name) && value.length <= 60 && split(value).some((w) => ALWAYS.has(w))) return "changes-data";
     if (COMMANDS.has(name) && FORMS.has(split(value)[0])) reason ||= "opens-a-form";
@@ -210,10 +249,11 @@ export function linkRisk({ href, text = "" }) {
   }
   if (FILE_TYPE.test(u.pathname) || words.some((w) => FILES.has(w))) return "download";
   if (reason) return reason;
-  if (segments.some((s, i) => FORMS.has(words[i]) && !/^add[-_]?ons?$/i.test(s))) return "opens-a-form";
+  // "New invoice" is a form. "New hires" and "Import history" are lists.
+  if (segments.some((s, i) => FORMS.has(words[i]) && !/^add[-_]?ons?$/i.test(s) && !/[-_](\w+[^s]s|history|log|queue|status|business)$/i.test(s))) return "opens-a-form";
   if (segments.some((s) => PLANS.test(s)) || /^(upgrade( now| plan| your plan)?$|see plans)/i.test(label)) return "not-in-plan";
   // "/docs" is the help pages in one app and the company's own documents in another.
   const docs = segments.some((s) => /^docs$/i.test(s)) && /\b(docs|documentation|help|guides?|api|support|learn|reference)\b/i.test(label);
-  if (HELP_HOST.test(u.hostname) || docs || segments.some((s) => HELP.has(s.toLowerCase()))) return "help";
+  if ((u.host !== own && HELP_HOST.test(u.hostname)) || docs || segments.some((s) => HELP.has(s.toLowerCase()))) return "help";
   return null;
 }

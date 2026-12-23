@@ -2,7 +2,8 @@
 import { extractPage, mergeFrames, readCarefully } from "./lib/extract.js";
 import { inScope } from "./lib/routes.js";
 
-const RULES = [7101, 7102];
+const RULES = [7101, 7102, 7103];
+const EDITS = ["put", "patch", "delete"];
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const page = (url) => url.split("#")[0];
 
@@ -21,7 +22,9 @@ export async function openScanTab(scope, { patienceMs = 20000, tabId = null } = 
     await chrome.declarativeNetRequest.updateSessionRules({
       removeRuleIds: RULES,
       addRules: [
-        { id: RULES[0], action: { type: "block" }, condition: { tabIds: [tab.id], requestMethods: ["put", "patch", "delete"] } },
+        { id: RULES[0], action: { type: "block" }, condition: { tabIds: [tab.id], requestMethods: EDITS } },
+        // Some apps send their requests through a background worker, which belongs to no tab.
+        { id: RULES[2], action: { type: "block" }, condition: { tabIds: [chrome.tabs.TAB_ID_NONE], initiatorDomains: [scope.domain || scope.host.split(":")[0]], requestMethods: EDITS } },
         // A page that redirects to sign-out would end the admin's session.
         { id: RULES[1], action: { type: "block" }, condition: { tabIds: [tab.id], regexFilter: "[/_.?&=-](user)?(log|sign)[-_]?(out|off)([/?#&=.]|$)", isUrlFilterCaseSensitive: false, resourceTypes: ["main_frame", "sub_frame"] } },
       ],

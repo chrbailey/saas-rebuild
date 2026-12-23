@@ -19,17 +19,18 @@ load it from a folder:
 2. Tick the box to confirm that you may review the account, then press
    **Scan this app**. Chrome asks you to allow that one site.
 3. Keep the panel open and the scan tab in front while it opens the app's menu
-   pages. Closing either one pauses the scan, and **Continue** goes on from
+   pages, and do not work in the app in another tab meanwhile. Closing either one pauses the scan, and **Continue** goes on from
    there. It also stops at 150 pages, when the app asks you to sign in again, or
    when the app says it is going too fast.
 4. If a menu name could be a person's or a customer's, the panel asks you
-   whether it is a feature. Tick the ones that are.
+   whether it is a feature. Tick the ones that are. If one was not opened yet,
+   press **Continue the scan**.
 5. Open the report. Answer "Would work stop?" for each used feature. The answers
    decide what a replacement must do.
 6. Save the report (a web page or PDF), the table (CSV), or the audit file.
 
 Some menus open only with a click, and some links sound as if opening them
-would change something. The report names both kinds. Open one yourself and press
+would change something, such as "Refund requests". The report names both kinds. Open one yourself and press
 **Add the page I'm on**.
 
 ## Count real use
@@ -52,16 +53,17 @@ notice, consent, or talks with a works council.
 |---|---|
 | Follow links in the app you approved | Press buttons, fill in forms, or open links that look like delete, send, export, or sign-out |
 | Keep feature names, counts, dates, and column headings | Keep the text of table cells, or read cookies, passwords, or the app's stored data |
-| Block edit and delete requests (PUT, PATCH, DELETE) from the scan tab to the app, until the scan ends or the panel closes | Block POST requests, or requests the page sends to other sites. Many apps use POST to read, so a page that saves something when it opens can still do so |
+| Block edit and delete requests (PUT, PATCH, DELETE) from the scan tab, and from the app's own background worker, until the scan ends or the panel closes | Block POST requests, or requests the scan tab sends to sites outside your approval. Many apps use POST to read, so a page that saves something when it opens can still do so |
 | Keep everything in this browser until you save or send it | Send anything to a server of ours. There is none |
 
 Labels are rebuilt from a fixed list of business words, so a button called
-"Email Jane Smith" is kept as "Email …". A menu name with no listed word in it is
-not kept until you say that it is a feature, and words in an address that are not
-on the list are replaced by a code. The addresses still to open, and the menu
-names you have not checked yet, stay in the browser's memory and are gone when
-you close it. A menu entry that mixes a feature word with a person's or
-customer's name is kept as the app shows it, so read a file before you share it.
+"Email Jane Smith" is kept as "Email …". A menu name is kept only when every word
+in it is on that list, or when you say that it is a feature. Words in an address
+that are not on the list, and the name of your workspace, are replaced by a code.
+The addresses still to open, and the menu names you have not checked yet, stay in
+the browser's memory and are gone when you close it. After that the scan opens a
+few pages again to find the addresses. A name made only of business words, such as
+"Mark Price", is kept as the app shows it, so read a file before you share it.
 
 The replacement plan is optional. The report shows the exact text first: the
 product's name, feature names, results, and your answers. You can paste it into
@@ -74,17 +76,24 @@ Fixed rules decide, never a model. They are the toolkit's own rules from
 [`matrix.py`](../skills/saas-rebuild/tools/rules/matrix.py), and a test compares
 the two versions on generated cases.
 
-- **Used:** records that show work done, dates in the app's own "last used"
-  column, or counted use.
-- **Idle:** an empty list with no filter on, in an account you confirm is over a
-  year old. Also a list that says how many items it has, shows all of them, and
-  says "never" for each. Also a list with nothing new for 13 months.
-- **Not yet known:** everything else, such as a board of cards, a list that is
-  filtered or does not say how long it is, or dates the scan cannot read. Being
-  set up is not proof of use, and a few quiet weeks are not proof of the opposite.
+- **Used:** a list with records in it, a recent date in the app's own "last used"
+  column, or counted use. For lists of set-up items, such as workflows, only the
+  dates, counts of runs, or counted use will do.
+- **Idle:** needs proof. An empty list, in an account you confirm is over a year
+  old. A complete list that says "never" for each item. Or a complete list of
+  work, such as orders, with nothing new for 13 months. Nothing may narrow the
+  list, and nothing on the page may be left unexplained.
+- **Not yet known:** everything else, such as a board of cards, a list with a
+  filter or a control the scan does not recognise, a list that does not say how
+  long it is, or a date it cannot read. Being set up is not proof of use, and a
+  few quiet weeks are not proof of the opposite.
+
+Old dates on a list of people, products, or contracts are normal, so there only an
+old "last used" or "last activity" date counts as quiet.
 
 A part of the app is listed as one to stop paying for only when every screen in
-it is idle and you have answered that work would be fine without each one.
+it is idle and you have answered that work would be fine without each one. A part
+with a link the scan left closed, or with a used page inside it, is not listed.
 
 ## Go further
 
@@ -117,4 +126,5 @@ node --test tests/extension/*.e2e.mjs
 
 The second set needs a browser. It runs the real extension against a fictional
 app with planted customer names, links that would do damage, and known answers.
-It also reads a set of page layouts that are easy to get wrong.
+It also reads a set of page layouts that are easy to get wrong, and tries an app
+with its own background worker, a second window, and a browser restart.

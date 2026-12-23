@@ -21,6 +21,9 @@ chrome.runtime.onConnect.addListener((line) => {
   line.onDisconnect.addListener(() => { if (!done) clearRules(); });
 });
 
+// The same, should Chrome have stopped this worker in the middle of a scan.
+navigator.locks.request("scan", { ifAvailable: true }, (lock) => (lock ? clearRules() : null));
+
 // Every change to the counts happens here, one at a time, so none is lost.
 let queue = Promise.resolve();
 const next = (work) => (queue = queue.then(work, work));

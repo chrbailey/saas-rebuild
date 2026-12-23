@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { accountIds, inScope, isRecordRoute, learnParams, linkRisk, routeKey, scopeFor, screenKey } from "../../extension/lib/routes.js";
+import { accountIds, asksForPart, inScope, isRecordRoute, learnParams, linkRisk, routeKey, scopeFor, screenKey } from "../../extension/lib/routes.js";
 
 test("a page keeps one address key however it is reached", () => {
   const same = [
@@ -28,11 +28,18 @@ test("the account number in every address is not mistaken for a record", () => {
   const urls = ["contacts", "deals", "forms", "tasks", "email", "reports-list"].map((s) => `https://app.hubspot.com/${s}/24300011`);
   urls.push("https://app.hubspot.com/contacts/24300011/objects/0-3/views/all/list", "https://app.hubspot.com/contacts/24300011/record/0-3/998877");
   const ids = accountIds(urls);
-  assert.deepEqual([...ids], ["24300011"]);
+  assert.equal(ids.size, 1);
+  assert.doesNotMatch([...ids].join(), /24300011/, "only a code of it is kept");
   assert.equal(routeKey(urls[0], ids), "/contacts/:account");
   assert.equal(isRecordRoute(routeKey(urls[0], ids)), false);
   assert.equal(routeKey(urls[6], ids), "/contacts/:account/objects/0-3/views/all/list");
   assert.equal(isRecordRoute(routeKey(urls[7], ids)), true);
+  const few = accountIds(["https://app.hubspot.com/home/24300011", "https://app.hubspot.com/contacts/24300011/lists", "https://app.hubspot.com/reports/24300011"]);
+  assert.equal(routeKey("https://app.hubspot.com/reports/24300011", few), "/reports/:account", "three links are enough when all of them hold it");
+  const named = accountIds(["boards", "projects", "tasks", "reports", "members"].map((s) => `https://app.example.com/ottoline-vex/${s}`));
+  assert.doesNotMatch([...named].join(), /ottoline|vex/, "a workspace can be called after a person");
+  assert.equal(routeKey("https://app.example.com/ottoline-vex/boards", named), "/:account/boards");
+  assert.deepEqual([...accountIds(["https://a.test/customers/991/orders", "https://a.test/customers/991/notes", "https://a.test/customers/991/files"])], [], "one customer's pages");
   assert.deepEqual([...accountIds(["https://a.test/invoices/1", "https://a.test/invoices/2", "https://a.test/bills/3"])], []);
 });
 
@@ -65,14 +72,23 @@ test("addresses that act when opened are never opened", () => {
     "/notifications/read-all": "changes-data", "/lang/set/de": "changes-data", "/set-locale?locale=de": "changes-data", "/settings/theme?set=dark": "changes-data", "/jobs/start-import": "changes-data",
     "/clear-cache": "changes-data", "/rebuild-index": "changes-data", "/tour/dismiss": "changes-data", "/backup/now": "changes-data",
     "/leave-account": "sign-out", "/masquerade/5": "sign-out", "/login-as/5": "sign-out", "/admin/sudo/5": "sign-out", "/switch-workspace/4": "sign-out", "/#invoices/delete/5": "changes-data",
+    "/ltng/switcher?destination=classic": "changes-data", "/settings/api-keys/rotate": "changes-data", "/account/suspend": "changes-data", "/locale/fr": "changes-data", "/change-language/fr": "changes-data",
+    "/accept-invite": "changes-data", "/invitation/accept?x=1": "changes-data", "/integrations/google/unlink": "changes-data", "/integrations/slack/connect": "changes-data", "/contacts/synchronize": "changes-data",
+    "/beta/opt-in": "changes-data", "/switch-to-classic": "changes-data", "/payroll/finalise": "changes-data", "/year-end/rollover": "changes-data", "/alerts/acknowledge": "changes-data", "/notifications?mark_all_read=1": "changes-data",
+    "/notifications?archive=1": "changes-data", "/release-hold": "changes-data", "/demo-data/load": "changes-data", "/billing/change-plan?to=free": "changes-data", "/clock-in": "changes-data", "/time-clock/punch": "changes-data",
+    "/invoices/batch-post": "changes-data", "/reports/schedule-now": "changes-data", "/app/session/extend": "sign-out", "/apply-updates": "changes-data", "/update-now": "changes-data", "/go-live": "changes-data", "/maintenance/on": "changes-data",
+    "/renew-now": "changes-data", "/subscription/reactivate": "changes-data", "/end-trial": "changes-data", "/claim-offer": "changes-data", "/cache/flush": "changes-data", "/import/rollback": "changes-data", "/recalc": "changes-data",
     "/pricing": "not-in-plan", "/upgrade/pro": "not-in-plan", "/help/articles": "help",
   };
   for (const [path, reason] of Object.entries(risky)) assert.equal(linkRisk({ href: "https://app.example.com" + path, text: "x" }), reason, path);
   assert.equal(linkRisk({ href: "https://app.example.com/a", text: "Log out" }), "sign-out");
   assert.equal(linkRisk({ href: "https://app.example.com/a", text: "Delete account" }), "changes-data");
   for (const text of ["Log me out", "Sign Out", "Exit", "Quit", "Leave workspace", "Log in as this user"]) assert.equal(linkRisk({ href: "https://app.example.com/a", text }), "sign-out", text);
-  for (const text of ["Email all customers", "Mark all as read", "Empty trash", "Downgrade", "Buy more", "Purchase now", "Close account", "Close period", "Clear cache", "Back up now", "Run payment batch", "Sync to Bank", "Save and Execute", "Re-index", "Connect"]) assert.equal(linkRisk({ href: "https://app.example.com/a", text }), "changes-data", text);
+  for (const text of ["Email all customers", "Mark all as read", "Empty trash", "Downgrade", "Buy more", "Purchase now", "Close account", "Close period", "Clear cache", "Back up now", "Run payment batch", "Sync to Bank", "Save and Execute", "Re-index", "Connect", "Switch to classic view", "Unlink Google", "Rotate key", "Suspend account", "Clock in", "Opt out", "Go live", "End trial"]) assert.equal(linkRisk({ href: "https://app.example.com/a", text }), "changes-data", text);
+  assert.equal(linkRisk({ href: "https://app.example.com/purchase", text: "Purchase", area: "nav" }), null, "the purchasing module");
+  assert.equal(linkRisk({ href: "https://app.example.com/purchase", text: "Purchase", area: "main" }), "changes-data");
   assert.equal(linkRisk({ href: "https://help.example.com/a", text: "Guide" }), "help");
+  assert.equal(linkRisk({ href: "https://support.example.com/a/tickets", text: "Tickets" }, "support.example.com"), null, "the app itself can live there");
   assert.equal(linkRisk({ href: "https://app.example.com/docs/api", text: "API docs" }), "help");
   assert.equal(linkRisk({ href: "javascript:void(0)", text: "Menu" }), "not-a-page");
   for (const path of ["/payments", "/subscriptions", "/email/sent", "/approvals", "/exports-report-list", "/workflows/runs", "/settings/users", "/app/accounting/transactions/vendpymt.nl", "/newsletters", "/news", "/helpdesk/tickets", "/cancellations", "/sendouts", "/pay-runs", "/close-tasks", "/process-map", "/deleted-items", "/view-all", "/all-invoices", "/batch-payments", "/trial-balance", "/reports/trial-balance", "/blog-outreach", "/invoices?view=all", "/orders?delete=0"])
@@ -80,7 +96,7 @@ test("addresses that act when opened are never opened", () => {
 });
 
 test("real menu entries are not mistaken for buttons", () => {
-  for (const [path, text] of [["/po", "Purchase orders"], ["/docs/contracts", "Contracts"], ["/docs", "Documents"], ["/removals", "Removals"], ["/buyers", "Buyers"], ["/leave", "Leave"], ["/leave/requests", "Leave requests"], ["/exit-interviews", "Exit interviews"], ["/backups", "Backups"], ["/#overview", "Overview"], ["/closing", "Closing"], ["/run-history", "Run history"], ["/set-up", "Set up"], ["/settings", "Settings"], ["/integrations", "Connected apps"], ["/runs", "Runs"], ["/start-page", "Start page"]])
+  for (const [path, text] of [["/po", "Purchase orders"], ["/docs/contracts", "Contracts"], ["/docs", "Documents"], ["/removals", "Removals"], ["/buyers", "Buyers"], ["/leave", "Leave"], ["/leave/requests", "Leave requests"], ["/exit-interviews", "Exit interviews"], ["/backups", "Backups"], ["/#overview", "Overview"], ["/closing", "Closing"], ["/run-history", "Run history"], ["/set-up", "Set up"], ["/settings", "Settings"], ["/integrations", "Connected apps"], ["/runs", "Runs"], ["/start-page", "Start page"], ["/new-hires", "New hires"], ["/import-history", "Import history"], ["/change-orders", "Change orders"], ["/punch-list", "Punch list"], ["/reports/1099", "1099 report"], ["/time/clock", "Time clock"], ["/online", "Online store"], ["/languages", "Languages"]])
     assert.equal(linkRisk({ href: "https://app.example.com" + path, text }), null, text);
 });
 
@@ -99,4 +115,28 @@ test("a parameter that tells two menu entries apart is kept; paging, filters, an
   assert.deepEqual(params, { "/list": ["kind"] });
   assert.notEqual(screenKey("https://app.example.com/list?kind=a", { params }), screenKey("https://app.example.com/list?kind=b", { params }));
   assert.equal(screenKey("https://app.example.com/list?kind=a&page=4", { params }), screenKey("https://app.example.com/list?kind=a", { params }));
+});
+
+test("the tax form 1099 is a feature, not a record number", () => {
+  for (const path of ["/1099", "/1099-nec", "/reports/1099"]) assert.equal(isRecordRoute(screenKey("https://app.example.com" + path)), false, path);
+});
+
+test("a plain # address is a screen only where the menu uses it", () => {
+  const nav = (...items) => items.map(([path, text, route = true]) => ({ href: "https://app.example.com" + path, text, area: "nav", route }));
+  const params = learnParams(nav(["/app#invoices", "Invoices"], ["/app#orders", "Orders"], ["/web#menu_id=98&action=132", "Sales"], ["/web#menu_id=99&action=133", "Purchase"], ["/guide#one", "One", false], ["/guide#two", "Two", false]), new Set());
+  const key = (path) => screenKey("https://app.example.com" + path, { params });
+  assert.equal(key("/app#invoices"), "/app#/invoices");
+  assert.notEqual(key("/web#menu_id=98&action=132"), key("/web#menu_id=99&action=133"));
+  assert.equal(key("/web#menu_id=98&action=132&view_type=list"), key("/web#menu_id=98&action=132"));
+  assert.equal(isRecordRoute(key("/web#menu_id=98&action=132")), false);
+  assert.equal(isRecordRoute(key("/web#id=7&action=132")), true);
+  assert.equal(key("/guide#one"), "/guide");
+});
+
+test("an address that asks for part of a list is recognised", () => {
+  const part = (path, params) => asksForPart("https://app.example.com" + path, { params });
+  for (const path of ["/issues?assignee=me", "/tickets?state=open", "/deals?stage=won", "/tasks?assigned_to=me", "/bills?region=west", "/lightning/o/Lead/list?filterName=Recent", "/deals?view=mine"]) assert.equal(part(path), true, path);
+  for (const path of ["/quotes?sort=created&page=1&lang=en", "/deals?view=board", "/deals?status=all", "/x?portalId=77&whence=", "/leads"]) assert.equal(part(path), false, path);
+  assert.equal(part("/list.nl?transaction_type=custinvc", { "/list.nl": ["transaction_type"] }), false, "this parameter names the screen");
+  assert.equal(part("/deals?stage=won", { "/deals": ["stage"] }), true, "one stage is part of a list, also when the menu has an entry for it");
 });

@@ -59,12 +59,23 @@ function planCard(plan) {
     ${p.risks.length ? `<h3>Risks</h3>${list(p.risks)}` : ""}${p.questions.length ? `<h3>Questions to answer first</h3>${list(p.questions)}` : ""}</section>`;
 }
 
+/** ": Payments, Campaigns and 3 more", from labels that hold only listed words. */
+function named(items) {
+  const labels = [...new Set(items.map((item) => item.label))].filter((label) => label && label !== NO_NAME && !label.includes("…"));
+  return labels.length ? `: ${labels.slice(0, 12).join(", ")}${items.length > Math.min(12, labels.length) ? ` and ${items.length - Math.min(12, labels.length)} more` : ""}` : "";
+}
+
 function limits(audit, scan, usage) {
   const out = [];
   const reasons = Object.entries(scan.skipped).filter(([reason, items]) => SKIPPED[reason] && items.length).map(([reason, items]) => plural(items.length, ...SKIPPED[reason]));
   if (scan.status !== "done") out.push(`The scan did not finish: ${STATUS[scan.status]?.[0] || scan.status}`);
   if (scan.unopened.length) out.push(`Some menus open only with a click, so the scan did not open them: ${scan.unopened.slice(0, 12).join(", ")}. Open one yourself, then use “Add the page I'm on”.`);
-  if (scan.notOpened) out.push(`${plural(scan.notOpened, "more link")} ${scan.notOpened === 1 ? "was" : "were"} not opened, most of them on crowded pages.`);
+  const over = Object.values(scan.over || {});
+  if (over.length) out.push(`${plural(over.length, "more link")} ${over.length === 1 ? "was" : "were"} not opened, because ${over.length === 1 ? "its page has" : "their pages have"} too many${named(over)}. If one matters, open it yourself and use “Add the page I'm on”.`);
+  const lost = Object.values(scan.lost || {});
+  if (lost.length) out.push(`${plural(lost.length, "link")} found before Chrome was closed could not be found again${named(lost)}.`);
+  const asked = Object.keys(scan.asked || {}).length;
+  if (asked) out.push(`${plural(asked, "menu entry", "menu entries")} ${asked === 1 ? "was" : "were"} not opened, because the name could be a feature or a customer. You can say which in the side panel.`);
   if (scan.recordLinks) out.push(`${plural(scan.recordLinks, "link")} to single records, such as one customer, ${scan.recordLinks === 1 ? "was" : "were"} not opened.`);
   const unnamed = audit.rows.filter((r) => r.name === NO_NAME).length;
   if (unnamed) out.push(`${plural(unnamed, "screen")} ${unnamed === 1 ? "has" : "have"} no name here, because the menu name could be a person's or a customer's. You can name ${unnamed === 1 ? "it" : "them"} in the side panel.`);

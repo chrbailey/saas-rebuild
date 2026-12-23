@@ -24,9 +24,18 @@ const RECORDS = has("invoices?|estimates?|quotes?|quotations?|proposals?|orders?
   + "employees?|applicants?|candidates?|time off|leave|payroll|pay runs?|reviews?|"
   + "journal entries|journals?|transactions?|deposits?|budgets?|contracts?|agreements?|documents?|files?|notes?|approvals?|leases?|properties|tenants?|members?|donations?|campaigns?|emails?|events?|subscriptions?");
 
+// Lists that grow each time work is done, so a list with nothing new shows that the
+// work stopped. A list of people, products, or contracts can stay the same for
+// years and be needed every day.
+const WORK = has("invoices?|estimates?|quotes?|quotations?|proposals?|orders?|sales|payments?|receipts?|refunds?|credit (notes?|memos?)|bills|expenses?|requisitions?|leads?|deals?|opportunities|cases?|tickets?|requests?|incidents?|conversations?|inbox|"
+  + "calls?|meetings?|appointments?|bookings?|reservations?|tasks?|issues?|timesheets?|time entries|time tracking|jobs?|inspections?|visits?|shipments?|deliveries|returns|transfers?|"
+  + "applicants?|candidates?|time off|leave|payroll|pay runs?|reviews?|journal entries|journals?|transactions?|deposits?|approvals?|donations?|campaigns?|emails?|events?");
+
+const plainWords = (key) => key.replace(/[?#=&]/g, "/").split("/").filter((s) => s && !/^[:~]/.test(s)).join(" ").replace(/[-_.]/g, " ");
+
 /** @returns {{type: string, kind: string}} kind uses the feature-inventory vocabulary. */
 export function classifyRoute(label, key = "") {
-  const path = key.replace(/[?#=&]/g, "/").split("/").filter((s) => s && !/^[:~]/.test(s)).join(" ").replace(/[-_.]/g, " ");
+  const path = plainWords(key);
   // The menu's own name is the better witness; the address settles the rest.
   for (const text of [label, path]) {
     if (!text) continue;
@@ -35,6 +44,12 @@ export function classifyRoute(label, key = "") {
     if (RECORDS.test(text)) return { type: "data", kind: "screen" };
   }
   return { type: "other", kind: "screen" };
+}
+
+/** Is this a list of work done, by its name or else by its address? */
+export function recordsWork(name, key = "") {
+  for (const text of [name === NO_NAME ? "" : name, plainWords(key)]) if (text && RECORDS.test(text)) return WORK.test(text);
+  return false;
 }
 
 const titled = (words) => words.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
@@ -54,11 +69,19 @@ export function tidy(label) {
 }
 
 /**
- * A screen's name. The app's own label is kept when it has a listed word.
- * "Jane Smith" on the profile menu has none, so the address names the screen,
- * or nobody does until the admin says the label is a feature.
+ * May the app's own words be kept? Only when every one is on the list, because
+ * "Bill Frost" and "Siobhan O'Connor" each hold a listed word or letter.
+ */
+export function readsLikeAFeature(text) {
+  const words = (String(text || "").match(/\p{L}[\p{L}'’]*/gu) || []).map((word) => word.replace(/['’]s?$/, ""));
+  return words.some((word) => word.length > 1) && words.every((word) => (word.length > 1 ? knownWord(word) : /^a$/i.test(word)));
+}
+
+/**
+ * A screen's name: the app's own label, or else its address, or else nothing
+ * until the admin says that the label is a feature.
  */
 export function screenName(label, key) {
   const text = tidy(label);
-  return (text.match(/\p{L}+/gu) || []).some((w) => knownWord(w)) ? text : nameFromKey(key);
+  return readsLikeAFeature(text) ? text : nameFromKey(key);
 }

@@ -55,7 +55,8 @@ test("records with nothing new for over a year are idle, but not called never us
   assert.equal(row.feature.verdict, "DEFER");
   assert.match(row.because, /nothing new since/i);
   const partial = one(page("Quotes", "/quotes", { tables: [list(240, 25, dates("2023-05-04", "2022-01-01", 20, { newestFirst: false }))] }));
-  assert.equal(partial.bucket, "used", "newer rows may be on another page");
+  assert.equal(partial.bucket, "unknown", "newer rows may be on another page");
+  assert.match(partial.because, /could be newer/);
 });
 
 test("an unfamiliar list counts as use only when its dates spread over time", () => {
@@ -144,4 +145,11 @@ test("a page name that covers part of a list cannot prove 'never'", () => {
 test("two menu entries that share an address are two features", () => {
   const audit = buildAudit({ scan: scanOf([page("Shop", "/admin.php"), page("Orders", "/admin.php?page=orders"), page("Deals", "/deals"), page("Deals", "/deals?view=board")]), now: NOW });
   assert.deepEqual(audit.rows.map((r) => r.name), ["Shop", "Orders", "Deals"]);
+});
+
+test("a frame that most pages share explains nothing about one of them", () => {
+  const empty = (name, key, extra = {}) => page(name, key, { tables: [], empty: true, blocks: ["~side"], ...extra });
+  const pages = [empty("Quotes", "/quotes"), empty("Invoices", "/invoices"), empty("Bills", "/bills", { blocks: ["~side", "~own"] }), page("Payroll", "/payroll", { status: "locked", lock: "~ad", blocks: ["~side", "~ad"] }), empty("Orders", "/orders", { lock: "~ad" }), empty("Deals", "/deals", { lock: "~ad" })];
+  const audit = buildAudit({ scan: scanOf(pages), now: NOW });
+  assert.deepEqual(Object.fromEntries(audit.rows.map((r) => [r.name, r.bucket])), { Quotes: "idle", Invoices: "idle", Bills: "unknown", Payroll: "unknown", Orders: "idle", Deals: "idle" });
 });

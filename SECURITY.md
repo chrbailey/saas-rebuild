@@ -25,8 +25,9 @@ Do not include real customer, employee, counterparty, or credential data.
 - The Chrome extension asks for one site at a time, keeps its results in the
   browser, and contacts no server unless the user sends the replacement-plan
   text to Anthropic. While a scan runs it blocks PUT, PATCH, and DELETE requests
-  from the scan tab to that site. It does not block POST, which many apps use to
-  read, or requests that the page sends to other sites.
+  from the scan tab, and from the app's own background worker. It does not block
+  POST, which many apps use to read, or requests that the page sends to sites
+  outside that approval.
 - `raw-local-only` governs saved-artifact distribution. It does not mean a
   hosted model or remote connector did not process the content.
 - The export-compliance engine defaults to deterministic/offline adjudication.

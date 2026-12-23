@@ -34,8 +34,8 @@ test("an admin scans the app, and nothing in it changes", async () => {
   assertNothingPlanted(JSON.stringify(scan), "The saved scan");
   assert.deepEqual(scan.unopened, ["Payroll"]);
 
-  // Two menu names could be a person's. The admin says which is a feature.
-  assert.deepEqual((await panel.locator("label:has([data-name])").allTextContents()).sort(), ["Kudos", "Ottoline Vex"]);
+  // These menu names could be a person's or a customer's. The admin says which is a feature.
+  assert.deepEqual((await panel.locator("label:has([data-name])").allTextContents()).sort(), ["Bramblewick Dairy", "Kudos", "Okonkwo Partners", "Ottoline Vex", "Quillfeather Ltd", "Zanzibar Holdings"]);
   assert.doesNotMatch(JSON.stringify(scan), /kudos/i, "no name is kept before the admin says so");
   await panel.locator("label:has([data-name])", { hasText: "Kudos" }).click();
   await panel.click('[data-do="names"]');
