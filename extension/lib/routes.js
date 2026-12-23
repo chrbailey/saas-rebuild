@@ -109,9 +109,12 @@ export function routeKey(url, accounts = new Set()) {
 export const isRecordRoute = (key) => /(^|[/?&]):id(?=$|[/?&#])/.test(key);
 
 const SIGN_OUT = /(^|[/_.-])(log[-_]?(out|off)|sign[-_]?(out|off)|end[-_]?session|change[-_]?role|switch[-_]?(user|account|role|company)|impersonate)/i;
-const ACTS = new Set(("delete remove destroy erase purge disconnect uninstall deactivate revoke approve reject send resend run rerun execute publish unpublish archive unarchive merge "
-  + "void refund cancel restore reset enable disable activate launch start stop pause resume submit trigger sync duplicate clone convert charge pay buy purchase checkout "
-  + "unsubscribe subscribe accept decline confirm complete close reopen lock unlock install toggle retry post finalize process generate").split(" "));
+// These verbs mean "act now" even in a longer name: /delete-all, /send-invoice.
+const ACTS = new Set(("delete remove destroy erase purge disconnect uninstall deactivate revoke approve reject send resend rerun execute publish unpublish unarchive merge "
+  + "void refund cancel restore reset enable disable activate launch resume submit trigger duplicate clone buy checkout unsubscribe decline confirm lock unlock toggle retry finalize").split(" "));
+// These also start ordinary names (/pay-runs, /close-tasks), so they count only alone or as "run-now".
+const ACTS_ALONE = /^(run|pay|charge|start|stop|pause|sync|convert|archive|subscribe|accept|complete|close|reopen|install|post|process|generate|purchase)([-_](all|now|selected|this|it))?$/i;
+const acts = (segment) => ACTS.has(firstWord(segment)) || ACTS_ALONE.test(segment.replace(/\.\w+$/, ""));
 const FORMS = new Set("new create add import edit compose upload copy invite".split(" "));
 const FILES = new Set("export download print".split(" "));
 const FILE_TYPE = /\.(pdf|csv|xlsx?|zip|docx?|pptx?|ics|vcf|png|jpe?g|gif|svg|xml|json|txt|mp4|mp3|dmg|exe|pkg)$/i;
@@ -134,11 +137,11 @@ export function linkRisk({ href, text = "" }) {
   if (SIGN_OUT.test(path) || SIGN_OUT.test(u.search) || /^(log|sign) ?(out|off)\b/i.test(label)) return "sign-out";
   const segments = path.split(/[/?]/).filter(Boolean);
   const words = segments.map(firstWord);
-  if (RISKY_TEXT.test(label) || words.some((w) => ACTS.has(w))) return "changes-data";
+  if (RISKY_TEXT.test(label) || segments.some(acts)) return "changes-data";
   let reason = null;
   for (const [name, value] of u.searchParams) {
     const word = firstWord(value);
-    if (ACTS.has(name.toLowerCase()) || (COMMANDS.has(name.toLowerCase()) && ACTS.has(word))) return "changes-data";
+    if (ACTS.has(name.toLowerCase()) || (COMMANDS.has(name.toLowerCase()) && acts(value))) return "changes-data";
     if (COMMANDS.has(name.toLowerCase()) && FORMS.has(word)) reason ||= "opens-a-form";
     if (FILES.has(name.toLowerCase()) || (/^(format|output|as|type)$/i.test(name) && FILE_FORMAT.test(value))) reason ||= "download";
   }

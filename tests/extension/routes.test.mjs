@@ -53,7 +53,7 @@ test("addresses that act when opened are never opened", () => {
   const risky = {
     "/logout": "sign-out", "/session/sign_out": "sign-out", "/app/login/secure/changerole.nl?id=3": "sign-out",
     "/invoices/delete?id=4": "changes-data", "/invoices?action=delete&id=4": "changes-data", "/campaigns/9/send": "changes-data",
-    "/integrations/slack/disconnect": "changes-data", "/bills/approve-all": "changes-data", "/jobs/run": "changes-data",
+    "/integrations/slack/disconnect": "changes-data", "/bills/approve-all": "changes-data", "/jobs/run": "changes-data", "/payroll/run-now": "changes-data", "/orders?do=close": "changes-data", "/users/deleteUser.php": "changes-data",
     "/invoices/new": "opens-a-form", "/contacts/create": "opens-a-form", "/contacts/import": "opens-a-form",
     "/reports/export": "download", "/files/price-list.pdf": "download", "/invoices?format=csv": "download",
     "/pricing": "not-in-plan", "/upgrade/pro": "not-in-plan", "/help/articles": "help",
@@ -63,6 +63,6 @@ test("addresses that act when opened are never opened", () => {
   assert.equal(linkRisk({ href: "https://app.example.com/a", text: "Delete account" }), "changes-data");
   assert.equal(linkRisk({ href: "https://help.example.com/a", text: "Guide" }), "help");
   assert.equal(linkRisk({ href: "javascript:void(0)", text: "Menu" }), "not-a-page");
-  for (const path of ["/payments", "/subscriptions", "/email/sent", "/approvals", "/exports-report-list", "/workflows/runs", "/settings/users", "/app/accounting/transactions/vendpymt.nl", "/newsletters", "/news", "/helpdesk/tickets", "/cancellations", "/sendouts"])
+  for (const path of ["/payments", "/subscriptions", "/email/sent", "/approvals", "/exports-report-list", "/workflows/runs", "/settings/users", "/app/accounting/transactions/vendpymt.nl", "/newsletters", "/news", "/helpdesk/tickets", "/cancellations", "/sendouts", "/pay-runs", "/close-tasks", "/process-map"])
     assert.equal(linkRisk({ href: "https://app.example.com" + path, text: "Pay Bills" }), null, path);
 });
