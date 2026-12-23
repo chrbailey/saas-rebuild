@@ -22,8 +22,8 @@ export const STATUS = {
 };
 
 const SKIPPED = {
-  "sign-out": "sign-out links", "changes-data": "links that could change data", "opens-a-form": "forms for adding or importing", download: "downloads",
-  "not-in-plan": "upgrade pages", help: "help pages", "leaves-the-app": "links that left the app",
+  "sign-out": ["sign-out link"], "changes-data": ["link that could change data", "links that could change data"], "opens-a-form": ["form for adding or importing", "forms for adding or importing"],
+  download: ["download"], "not-in-plan": ["upgrade page"], help: ["help page"], "leaves-the-app": ["link that left the app", "links that left the app"],
 };
 const OFTEN = { daily: "Most days", weekly: "Most weeks", rare: "Used" };
 
@@ -57,9 +57,9 @@ function planCard(plan) {
 
 function limits(audit, scan, usage) {
   const out = [];
-  const reasons = Object.entries(scan.skipped).filter(([reason, items]) => SKIPPED[reason] && items.length).map(([reason, items]) => `${items.length} ${SKIPPED[reason]}`);
+  const reasons = Object.entries(scan.skipped).filter(([reason, items]) => SKIPPED[reason] && items.length).map(([reason, items]) => plural(items.length, ...SKIPPED[reason]));
   if (scan.status !== "done") out.push(`The scan did not finish: ${STATUS[scan.status]?.[0] || scan.status}`);
-  if (scan.unopened.length) out.push(`${plural(scan.unopened.length, "menu")} only open with a click, so the scan did not open them: ${scan.unopened.slice(0, 12).join(", ")}. Open one yourself, then use “Add the page I'm on”.`);
+  if (scan.unopened.length) out.push(`Some menus open only with a click, so the scan did not open them: ${scan.unopened.slice(0, 12).join(", ")}. Open one yourself, then use “Add the page I'm on”.`);
   if (scan.notOpened) out.push(`${plural(scan.notOpened, "more link")} on crowded pages ${scan.notOpened === 1 ? "was" : "were"} not opened.`);
   if (reasons.length) out.push(`Left closed on purpose: ${reasons.join(", ")}.`);
   if (!scan.since) out.push("Nobody confirmed that the company has used the app for over a year, so an empty list is “not yet known” and never “never used”.");

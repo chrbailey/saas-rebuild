@@ -35,8 +35,8 @@
 - [ ] Implement, run `node --test tests/extension/routes.test.mjs tests/extension/words.test.mjs`, commit
 
 ### Task 2: Verdict rules port and cadence
-**Files:** `extension/lib/rules.js`; modify `skills/saas-rebuild/tools/rules/derive.py`; test `tests/test_extension_rules.py`
-**Produces:** `deriveUsage(feature)`, `decide(feature) -> {verdict, rule_id, evidence_ids}`, `cadence(activeDays, windowDays)`; Python `derive_cadence(active_days, window)`
+**Files:** `extension/lib/rules.js`; test `tests/test_extension_rules.py`
+**Produces:** `deriveUsage(feature)`, `decide(feature) -> {verdict, rule_id, evidence_ids}`, `cadence(activeDays, windowDays)`. Cadence stays in JavaScript: `derive_usage` in Python accepts a declared cadence once counts are positive
 - [ ] Parity test over a generated grid of features; both sides must agree on every case
 - [ ] Implement both, run the full Python suite, commit
 
@@ -47,7 +47,7 @@
 
 ### Task 4: Scan loop
 **Files:** `extension/lib/scanner.js`; test `tests/extension/scanner.test.mjs`
-**Produces:** `createScan({startUrl, scope, since})`, `runScan(scan, driver, {onProgress, shouldStop, limits})` where `driver = {open(url), read(options)}`
+**Produces:** `createScan({startUrl, scope, since})`, `runScan(scan, driver, {onProgress, shouldStop, limits})` where `driver = {visit(url) -> facts, {left: true}, or null}`; `addPage(scan, facts)` for a page opened by hand
 - [ ] Tests with a fake driver: breadth-first, page cap reported, hazard skipped, stops on sign-in and on two refusals, resumes from saved state
 
 ### Task 5: Evidence, jobs, recording files, bundle
@@ -61,7 +61,7 @@
 - [ ] `plan.js` sends `claude-opus-5-6` with structured output; checks `stop_reason` before parsing
 
 ### Task 7: Fictional app and browser test
-**Files:** `tests/extension/fixture-app.mjs`, `tests/extension/browser.test.mjs`
+**Files:** `tests/extension/fixture-app.mjs`, `tests/extension/browser.mjs`, and `scan`, `resume`, and `staff` `.e2e.mjs`
 - [ ] Planted truth matches exactly, zero writes reach the server, no planted name, email, or typed text in any export, two staff files merge
 
 ### Task 8: Docs, packaging, CI

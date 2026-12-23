@@ -5,6 +5,8 @@
 /skills/saas-rebuild/templates/ @chrbailey
 /skills/saas-rebuild/tools/ @chrbailey
 /scripts/package_skills.py @chrbailey
+/scripts/package_extension.py @chrbailey
+/extension/ @chrbailey
 /scripts/validate_artifacts.py @chrbailey
 /tests/ @chrbailey
 /skill-versions.json @chrbailey

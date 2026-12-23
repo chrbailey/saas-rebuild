@@ -13,6 +13,13 @@ with the records they affect, their triggers, and any evidence they ran.
 Type **continue** to review more deployments and related forms, fields, and
 workflows. See the [fictional first report](skills/saas-rebuild/references/netsuite-audit-example.md).
 
+**Want to know what a whole app is used for?** The
+[SaaS Usage Audit extension for Chrome](extension/README.md) opens the menu
+pages of an app you administer and writes one report: used, idle, not yet
+known, and what could replace the used parts. Staff who agree can also count
+their own use for a few weeks. It has been tested on a fictional app, not yet
+on a live vendor account.
+
 **Optional API workspace:**
 **[saas-rebuild-workspace-christopher-baileys-projects-7c988399.vercel.app](https://saas-rebuild-workspace-christopher-baileys-projects-7c988399.vercel.app)**
 Paste your own Anthropic API key (it is stored only in your browser and sent

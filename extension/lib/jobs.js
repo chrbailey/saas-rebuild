@@ -57,13 +57,12 @@ function listing(names) {
   const lower = names.map((n) => (/^[A-Z][a-z]/.test(n) ? n.charAt(0).toLowerCase() + n.slice(1) : n));
   return lower.length < 2 ? lower[0] || "" : `${lower.slice(0, -1).join(", ")} and ${lower.at(-1)}`;
 }
-const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 function recommend(steps) {
   const by = (target) => steps.filter((s) => s.target === target).map((s) => s.name);
   const parts = [];
   if (by("app").length) parts.push(`One small app for ${listing(by("app"))}, on one shared database.`);
-  if (by("automation").length) parts.push(`${capital(listing(by("automation")))} ${by("automation").length > 1 ? "become automations" : "becomes an automation"} that ${by("automation").length > 1 ? "run" : "runs"} without a screen.`);
+  if (by("automation").length) parts.push(`Run ${listing(by("automation"))} as automations, without a screen.`);
   if (by("skill").length) parts.push(`A Claude skill for ${listing(by("skill"))}, working from the same data.`);
   if (by("specialist").length) parts.push(`Keep a specialist provider for ${listing(by("specialist"))} and connect it.`);
   return parts.join(" ");
@@ -105,7 +104,7 @@ export function cancelCandidates(rows, seats) {
   const out = [];
   for (const [group, members] of groups) {
     if (members.length < 2 || !members.every((r) => r.bucket === "idle" && r.answer !== "stops")) continue;
-    out.push({ what: group, basis: `All ${members.length} screens in this part are idle: ${listing(members.map((r) => r.name))}.` });
+    out.push({ what: group, basis: `Every screen in this part is idle: ${listing(members.map((r) => r.name))}.` });
   }
   const spare = Math.max(0, ...seats.map((s) => s.total - s.used));
   if (spare > 0) out.push({ what: `${spare} unused seat${spare === 1 ? "" : "s"}`, basis: "The billing page shows more seats paid for than assigned." });

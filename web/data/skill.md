@@ -46,7 +46,8 @@ disjoint historical cases.
 **Autopilot.** For a hands-off run ("autopilot", "just run it", "map what I actually use"), follow `references/autopilot.md`
 instead of the question batch below: the user's own login, one approval, then no questions; role recorded first, findings
 role-scoped for non-admins. Write `autopilot.json` (`templates/autopilot-run.schema.json`), re-run `tools/render_status.py
-<output-dir>` after each step, and for HubSpot read `references/autopilot-hubspot.md`.
+<output-dir>` after each step, and for HubSpot read `references/autopilot-hubspot.md`. If the user has an audit file from
+the Chrome extension, start with `tools/import_audit.py <file> <output-dir>`: it fills in the inventory and what is left to ask.
 
 Ask (one AskUserQuestion batch): which app, login URL, which modules matter
 most, who are the users (names/roles count), and whether an admin/audit-log

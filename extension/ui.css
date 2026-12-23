@@ -44,6 +44,7 @@ select,input[type=password]{font:inherit;color:var(--ink);background:var(--card)
 td select{width:auto;margin:0;padding:4px 6px;font-size:15px}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;max-height:340px;overflow:auto}
 .problem{border-left:4px solid var(--idle);padding-left:12px}
+#save{margin:0 0 24px}
 .live{font-size:34px;font-weight:700;line-height:1.2}
 progress{width:100%;height:8px;accent-color:var(--accent);margin-top:10px}
 .offer{border:2px solid var(--accent)}

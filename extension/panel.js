@@ -75,8 +75,8 @@ async function resultScreen() {
   const found = Object.keys(scan.pages).length;
   return `<h1>${esc(scope.host)}</h1>
   <section><div class="live">${plural(found, "screen")}</div><p>${esc(message)}</p>
-    <div class="row">${button("report", "Open the report", "main")}${more ? button("continue", "Continue the scan") : ""}</div></section>
-  <section><h2>Add a page the scan missed</h2><p>Open the page yourself in the app, then add it.</p>
+    <div class="row">${button("report", "Open the report", "main")}${more || scan.queue.length ? button("continue", "Continue the scan") : ""}</div></section>
+  <section><h2>Add a page the scan missed</h2><p>Open the page yourself in the app, then add it. If a menu is closed, open it first: its links are added too.</p>
     <div class="row">${button("add", "Add the page I'm on")}</div></section>
   <section><h2>Count real use</h2>
     <p>Lists show what was done, but not every feature leaves a list. A few people can count the screens and buttons they use for some weeks.</p>
@@ -174,7 +174,7 @@ const actions = {
     if (!facts) throw new Error("This page could not be read.");
     const page = addPage(scan, facts);
     await write(scanKey(scope.host), scan);
-    note = page?.status === "opened" ? `Added “${page.name}”.` : "That page is already in the scan.";
+    note = page?.status === "opened" ? `Added “${page.name}”.${scan.queue.length ? ` ${plural(scan.queue.length, "new link")} found. Continue the scan to open ${scan.queue.length === 1 ? "it" : "them"}.` : ""}` : "That page is already in the scan.";
   },
   async setup() {
     const file = makeSetup({ scan, days: Number(document.getElementById("days").value) });

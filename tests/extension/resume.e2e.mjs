@@ -33,7 +33,7 @@ test("a scan stopped by a sign-out goes on after signing in", async () => {
   await page.goto(app.url + "/pay-runs");
   await page.bringToFront();
   await panel.evaluate(() => document.querySelector('[data-do="add"]').click());
-  await panel.waitForSelector("text=Added");
+  await panel.waitForSelector("[role=status]:text('Added')");
   assert.equal((await stored(panel, key)).pages["/pay-runs"].tables[0].total.value, 70);
   await page.close();
   await panel.close();

@@ -1,0 +1,108 @@
+# SaaS Usage Audit, a Chrome extension
+
+Sign in to a business app as its admin, click the extension, and get one page
+that says what your company uses, what sits idle, what is not yet known, and
+what could replace the used parts from start to finish.
+
+## Install it
+
+You need Chrome 140 or later. It is not in the Chrome Web Store yet, so you
+load it from a folder:
+
+1. Download this repository (**Code**, then **Download ZIP**) and unzip it.
+2. Open `chrome://extensions` and turn on **Developer mode**.
+3. Click **Load unpacked** and choose the `extension` folder.
+
+## Run an audit
+
+1. Open the app and sign in as an admin. Click the extension's icon on that tab.
+2. Tick the box to confirm that you may review the account, then press
+   **Scan this app**. Chrome asks you to allow that one site.
+3. Watch it open the app's menu pages in a new tab. It stops at 150 pages, and
+   **Continue** opens more.
+4. Open the report. Answer "Would work stop?" for each used feature. The answers
+   decide what a replacement must do.
+5. Save the report (a web page or PDF), the table (CSV), or the audit file.
+
+Some menus open only with a click. The report names them. Open one yourself and
+press **Add the page I'm on**.
+
+## Count real use
+
+A list shows what was done. Many features, such as reports, leave no list. To
+settle those, ask a few people to count their own use for some weeks:
+
+1. In the panel, save the setup file. Send it, with this extension, to the
+   people you choose. Tell them what it is for.
+2. Each person opens the setup file, reads what is counted, and agrees. A badge
+   with a pause button shows on every page of that app while counting is on.
+3. Each person sends their file back. Add the files in the panel.
+
+Check your local rules on workplace monitoring first. Some places require
+notice, consent, or talks with a works council.
+
+## What it reads and keeps
+
+| It does | It does not |
+|---|---|
+| Follow links in the app you approved | Press buttons, fill in forms, or open links that look like delete, send, export, or sign-out |
+| Keep feature names, counts, dates, and column headings | Keep the text of table cells, or read cookies, passwords, or the app's stored data |
+| Block edit and delete requests (PUT, PATCH, DELETE) to the app from the scan tab | Block POST requests. Many apps use POST to read, so a page that saves something when it opens can still do so |
+| Keep everything in this browser until you save or send it | Send anything to a server of ours. There is none |
+
+Labels are rebuilt from a fixed list of business words, so a button called
+"Email Jane Smith" is kept as "Email …". Menu names are kept as the app shows
+them when they read like a feature, so a menu entry that mixes a feature word
+with a person's or customer's name could keep that name. Read a file before you
+share it.
+
+The replacement plan is optional. The report shows the exact text first: the
+product's name, feature names, results, and your answers. You can paste it into
+Claude yourself, or use your own Anthropic API key. The key is held only until
+the plan is back.
+
+## How it decides
+
+Fixed rules decide, never a model. They are the toolkit's own rules from
+[`matrix.py`](../skills/saas-rebuild/tools/rules/matrix.py), and a test compares
+the two versions on generated cases.
+
+- **Used:** records that show work done, dates in the app's own "last used"
+  column, or counted use.
+- **Idle:** an empty list with no filter on, or a list whose items all say
+  "never", in an account you confirm is over a year old. Also a list with
+  nothing new for 13 months.
+- **Not yet known:** everything else. Being set up is not proof of use, and a
+  few quiet weeks are not proof of the opposite.
+
+## Go further
+
+The audit file loads into the full toolkit, which works out every verdict again
+and refuses a file that does not agree:
+
+```bash
+python skills/saas-rebuild/tools/import_audit.py "SAAS - AUDIT FILE - app.example.com - Dec 23.json" runs/example
+python skills/saas-rebuild/tools/render_status.py runs/example
+```
+
+## Limits
+
+- It has been tested on a fictional app, not on a live vendor account. Expect
+  gaps, and check surprising results in the app itself.
+- It sees what the signed-in person can see. Work done through an API or
+  another system does not show.
+- It reads English labels.
+- Google, Microsoft, and Zoho share one sign-in across many products, so there it
+  covers only the exact address you approve.
+
+## Test it
+
+```bash
+node --test tests/extension/*.test.mjs
+npm install --no-save --no-package-lock --ignore-scripts playwright@1.63.0
+npx playwright install chromium
+node --test tests/extension/*.e2e.mjs
+```
+
+The second set runs the real extension in a browser against a fictional app with
+planted customer names, links that would do damage, and known answers.
