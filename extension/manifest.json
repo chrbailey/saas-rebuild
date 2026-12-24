@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "SaaS Usage Audit",
+  "version": "0.1.0",
+  "description": "See which features of a web app your company uses, which sit idle, and what could replace them. The work stays in your browser.",
+  "homepage_url": "https://github.com/chrbailey/saas-rebuild",
+  "minimum_chrome_version": "140",
+  "incognito": "not_allowed",
+  "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "action": { "default_title": "SaaS Usage Audit", "default_icon": { "16": "icons/16.png", "48": "icons/48.png" } },
+  "background": { "service_worker": "background.js", "type": "module" },
+  "side_panel": { "default_path": "panel.html" },
+  "permissions": ["activeTab", "declarativeNetRequestWithHostAccess", "publicSuffix", "scripting", "sidePanel", "storage"],
+  "optional_host_permissions": ["https://*/*"],
+  "content_security_policy": {
+    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://api.anthropic.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+  }
+}

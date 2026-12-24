@@ -36,7 +36,25 @@ jobs:
       - name: Check browser handlers with mocked streams
         if: matrix.python == '3.12'
         run: node --test tests/web-workspace.test.cjs
+      - name: Check the extension's logic
+        if: matrix.python == '3.12'
+        run: node --test tests/extension/*.test.mjs
       - name: Validate the worked teardown as a user would
         run: python skills/saas-rebuild/tools/validate_artifacts.py examples/synthetic-crm
       - name: Verify byte-reproducible packages
         run: python scripts/package_skills.py --check
+
+  extension:
+    name: extension in a real browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the browser
+        run: |
+          npm install --no-save --no-package-lock --ignore-scripts playwright@1.63.0
+          npx playwright install --with-deps chromium
+      - name: Scan the fictional app
+        run: node --test tests/extension/*.e2e.mjs

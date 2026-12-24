@@ -1,0 +1,55 @@
+/* Same tokens as the toolkit's status page. */
+:root{--bg:#f6f5f1;--card:#fff;--ink:#1c1b19;--mute:#5f5c56;--line:#e3e0d8;--used:#1f7a4d;--idle:#b3372f;--wait:#96610f;--accent:#2b5fd9;--on-accent:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#161614;--card:#201f1c;--ink:#f1efe9;--mute:#a9a59b;--line:#3a3833;--used:#5fc28f;--idle:#ef7b72;--wait:#e0b05a;--accent:#8fb0ff;--on-accent:#161614}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
+main{max-width:960px;margin:0 auto;padding:32px 20px 64px}
+.panel main{padding:20px 16px 40px}
+h1{font-size:28px;line-height:1.2;margin:0}
+.panel h1{font-size:20px}
+h2{font-size:20px;line-height:1.3;margin:0 0 4px}
+h3{font-size:17px;margin:0 0 4px}
+p{margin:8px 0}
+.sub{color:var(--mute)}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px;margin-top:16px}
+.panel section{padding:16px}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:20px}
+.tile{background:var(--card);border:1px solid var(--line);border-top:4px solid var(--mute);border-radius:12px;padding:14px 16px}
+.tile b{display:block;font-size:36px;line-height:1.15}
+.tile.used{border-top-color:var(--used)}.tile.idle{border-top-color:var(--idle)}.tile.unknown{border-top-color:var(--wait)}.tile.jobs{border-top-color:var(--accent)}
+ul{margin:8px 0;padding-left:20px}
+li{margin:4px 0}
+.job{border-top:1px solid var(--line);padding:16px 0}
+.job:last-child{padding-bottom:0}
+.steps{list-style:none;padding:0;margin:10px 0;display:flex;flex-wrap:wrap;gap:8px}
+.steps li{margin:0;border:1px solid var(--line);border-radius:8px;padding:6px 10px;line-height:1.3}
+.steps small{display:block;color:var(--mute)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px;margin-top:8px}
+th,td{text-align:left;padding:9px 12px 9px 0;border-top:1px solid var(--line);vertical-align:top}
+th{color:var(--mute);font-weight:600;border-top:0}
+td:first-child{font-weight:600;min-width:9em}
+td small{display:block;font-weight:400;color:var(--mute)}
+.mark{font-weight:700}.used>.mark,.mark.used{color:var(--used)}.mark.idle{color:var(--idle)}.mark.unknown{color:var(--wait)}
+button,.button{font:inherit;font-weight:600;border-radius:9px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:9px 16px;cursor:pointer;text-decoration:none;display:inline-block}
+button.main,.button.main{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+button:disabled{opacity:.5;cursor:default}
+button.link{border:0;background:none;color:var(--accent);padding:4px 0;text-align:left}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+label{display:block;margin-top:14px}
+label.check{display:flex;gap:10px;align-items:flex-start}
+label.check input{margin-top:5px}
+select,input[type=password]{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:100%;margin-top:4px}
+td select{width:auto;margin:0;padding:4px 6px;font-size:15px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;max-height:340px;overflow:auto}
+.problem{border-left:4px solid var(--idle);padding-left:12px}
+#save{margin:0 0 24px}
+.live{font-size:34px;font-weight:700;line-height:1.2}
+progress{width:100%;height:8px;accent-color:var(--accent);margin-top:10px}
+.offer{border:2px solid var(--accent)}
+footer{color:var(--mute);font-size:14px;margin-top:20px}
+[hidden]{display:none!important}
+@media(max-width:640px){.tiles{grid-template-columns:repeat(2,1fr)}}
+@page{margin:14mm}
+@media print{:root{--bg:#fff;--card:#fff;--ink:#000;--mute:#444;--line:#ccc}main{max-width:none;padding:0}.noprint{display:none!important}section{border:0;padding:0;margin-top:22px;break-inside:auto}.job,tr,.tile,.offer{break-inside:avoid}.offer{padding:14px}h2,h3{break-after:avoid}}
