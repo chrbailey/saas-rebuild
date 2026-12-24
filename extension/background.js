@@ -1,5 +1,5 @@
 // Two jobs: open the panel for the tab that was clicked, and keep the staff counts.
-import { addEvent, localDay } from "./lib/recording.js";
+import { addEvent, localDay, turn } from "./lib/recording.js";
 import { attach, detach, stateOf } from "./counting.js";
 import { LOG, read, remove, write } from "./store.js";
 import { clearRules } from "./scan-tab.js";
@@ -28,6 +28,13 @@ navigator.locks.request("scan", { ifAvailable: true }, (lock) => (lock ? clearRu
 let queue = Promise.resolve();
 const next = (work) => (queue = queue.then(work, work));
 
+/** Counting is over, today or on its last day, however late anyone looks. */
+async function finish(log) {
+  await detach();
+  turn(log, false);
+  await write(LOG, { ...log, ended: true });
+}
+
 async function handle(message, sender) {
   // The scan opens screens by itself, and that is nobody's use of them.
   if (sender.tab && sender.tab.id === (await chrome.storage.session.get("scanTab")).scanTab) return "off";
@@ -35,17 +42,16 @@ async function handle(message, sender) {
   const ours = sender.url?.startsWith(chrome.runtime.getURL(""));
   if (ours && message.type === "forget") { await detach(); await remove(LOG); return "off"; }
   if (stateOf(log) === "off") return "off";
-  if (ours && message.type === "stop") { await detach(); await write(LOG, { ...log, ended: true }); return "off"; }
+  if (log.until < localDay() || (ours && message.type === "stop")) { await finish(log); return "off"; }
   if (message.type === "toggle") {
     log.paused = !log.paused;
+    turn(log, !log.paused);
     await write(LOG, log);
   } else if (message.type === "use") {
     // The page's words come this far and no further: addEvent keeps listed words only.
     // A button inside a frame belongs to the screen around it.
     const url = sender.frameId ? sender.tab?.url : message.url;
-    const outcome = addEvent(log, { kind: message.kind === "press" ? "press" : "open", url, label: message.label });
-    if (outcome === "ended") { log.ended = true; await detach(); }
-    if (outcome !== "ignored") await write(LOG, log);
+    if (addEvent(log, { kind: message.kind === "press" ? "press" : "open", url, label: message.label }) === "counted") await write(LOG, log);
   }
   return stateOf(log);
 }
@@ -70,7 +76,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
 async function resume() {
   const log = await read(LOG);
   if (stateOf(log) !== "off") {
-    if (log.until < localDay()) { await write(LOG, { ...log, ended: true }); await detach(); return; }
+    if (log.until < localDay()) { await finish(log); return; }
     await attach(log.scope.origins);
   }
   await showBadge(log);

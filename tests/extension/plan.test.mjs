@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildAudit } from "../../extension/lib/evidence.js";
 import { draftPlan, planInput, planRequest } from "../../extension/lib/plan.js";
+import { mergeUsage } from "../../extension/lib/recording.js";
 import { renderReport, standalone } from "../../extension/lib/report-view.js";
 import { NOW, dates, list, page, scanOf } from "./helpers.mjs";
 
@@ -54,6 +55,13 @@ test("a refused, cut-short, or malformed answer is never shown as a plan", async
     [reply({ error: { message: "no" } }, 400), /\(400\): no/], [async () => { throw new TypeError("x"); }, /Could not reach/],
   ];
   for (const [fetcher, problem] of cases) await assert.rejects(draftPlan({ key: "k", input: "{}", fetcher }), problem);
+});
+
+test("the report says when counting was off for part of the time", () => {
+  const file = (code, from, to) => ({ code, role: "Other", from, to, counted: [{ from, to }], screens: {} });
+  const html = (...files) => { const usage = mergeUsage(files); return renderReport({ audit: buildAudit({ scan, usage, now: NOW }), scan, usage }); };
+  assert.match(html(file("aaaaaaaa", "2026-12-01", "2026-12-07"), file("bbbbbbbb", "2026-12-15", "2026-12-21")), /from Dec 1, 2026 to Dec 21, 2026, with counting on for 14 days of that time\./);
+  assert.match(html(file("aaaaaaaa", "2026-12-01", "2026-12-07")), /from Dec 1, 2026 to Dec 7, 2026\. Work done by others/);
 });
 
 test("page text cannot become markup in the report or the saved copy", () => {

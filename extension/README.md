@@ -43,7 +43,9 @@ settle those, ask a few people to count their own use for some weeks:
    people you choose. Tell them what it is for.
 2. Each person opens the setup file, reads what is counted, and agrees. A badge
    with a pause button shows on every page of that app while counting is on. The
-   tab that a scan uses is never counted, and has no badge.
+   tab that a scan uses is never counted, and has no badge. Days on which
+   counting was paused or stopped are left out when the report works out how
+   often a screen is used.
 3. Each person sends their file back. Add the files in the panel.
 
 Check your local rules on workplace monitoring first. Some places require

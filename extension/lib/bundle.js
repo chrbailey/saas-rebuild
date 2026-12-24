@@ -19,7 +19,7 @@ export function makeBundle({ scan, usage, audit, now = new Date().toISOString() 
       started_at: scan.startedAt.replace(/\.\d+Z$/, "Z"), finished_at: (scan.finishedAt || scan.startedAt).replace(/\.\d+Z$/, "Z"), status: scan.status, pages_opened: scan.opened, used_since_at_least: scan.since,
       not_opened: Object.fromEntries(Object.entries(scan.skipped).map(([reason, items]) => [reason, leftClosed(items).length])), menus_without_address: scan.unopened,
     },
-    counted_people: usage ? { people: usage.people, from: usage.from, to: usage.to } : null,
+    counted_people: usage ? { people: usage.people, from: usage.from, to: usage.to, days: usage.windowDays } : null,
     feature_inventory: audit.rows.map((row) => row.feature),
     interviews: audit.interviews,
     jobs: audit.jobs.map(({ id, name, steps, recommendation, leaveOut, unneeded, needed, open, check, ready }) => ({

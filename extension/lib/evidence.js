@@ -213,7 +213,7 @@ export function buildAudit({ scan, usage = null, answers = {}, now = new Date().
       evidence.push(cite("recorded", {
         evidence_class: "runtime", plane: "telemetry", source: `Usage audit counts from ${many(usage.people, "person", "people")}, ${safePath(page.key)}`,
         claim: `Opened ${many(recorded.opens, "time")} on ${many(recorded.days, "day")} by ${recorded.people} of ${many(usage.people, "person", "people")} counted.`,
-        coverage: { kind: "window-bounded", start: usage.from, end: usage.to, notes: "Only the people who agreed to be counted." }, supports: ["usage"],
+        coverage: { kind: "window-bounded", start: usage.from, end: usage.to, notes: `Only the people who agreed to be counted. Counting was on for ${many(usage.windowDays, "day")}.` }, supports: ["usage"],
         measure: { metric: "event-count", value: Math.max(1, recorded.opens + recorded.presses), unit: "screens opened and buttons pressed", window_start: usage.from, window_end: usage.to },
       }));
       usageValue = usageValue in rank && rank[usageValue] >= rank[often] ? usageValue : often;

@@ -108,7 +108,7 @@ async function resultScreen() {
 function agreeScreen() {
   return `<h1>Count my use of ${esc(setup.scope.host)}</h1>
   <section><p>Your admin wants to know which parts of this app your company really uses. You decide whether to help.</p>
-    <h3>Counted, until ${day(setup.until)}</h3><ul><li>Which screens of ${esc(setup.scope.label)} you open, and on which days</li><li>Which buttons you press, by common names such as “Save”</li></ul>
+    <h3>Counted, until ${day(setup.until)}</h3><ul><li>Which screens of ${esc(setup.scope.label)} you open, and on which days</li><li>The days on which counting is on</li><li>Which buttons you press, by common names such as “Save”</li></ul>
     <h3>Not counted</h3><ul><li>Anything you type</li><li>Customer names, page text, or pictures of your screen</li><li>Any other website</li></ul>
     <p>A badge shows on every page while counting is on, with a pause button. The counts stay in this browser until you save the file and send it yourself. Your name is not in the file.</p>
     <label>Your team<select id="role">${ROLES.map((r) => `<option${r === "Other" ? " selected" : ""}>${r}</option>`).join("")}</select></label>
@@ -119,7 +119,7 @@ function countingScreen(log) {
   const state = stateOf(log);
   const screens = Object.entries(log.screens);
   const title = { on: "Counting is on", paused: "Counting is paused", off: "Counting has ended" }[state];
-  return `<section><h2>${title}</h2><p>${esc(log.scope.host)}, ${state === "off" ? "ended" : "until"} ${day(log.until)}. ${plural(screens.length, "screen")} counted.</p>
+  return `<section><h2>${title}</h2><p>${esc(log.scope.host)}, ${state === "off" ? `ended ${day(makeUsageFile(log).to)}` : `until ${day(log.until)}`}. ${plural(screens.length, "screen")} counted.</p>
     <div class="row">${button("save-count", "Save my file", "main")}${state === "off" ? "" : button("toggle", state === "paused" ? "Resume" : "Pause") + button("stop-count", "Stop counting")}</div>
     <p class="sub">Send the saved file to your admin.</p>
     <details><summary>See everything in the file</summary><pre>${esc(JSON.stringify(makeUsageFile(log), null, 1))}</pre></details>

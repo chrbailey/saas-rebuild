@@ -91,7 +91,7 @@ function limits(audit, scan, usage) {
   if (away.length) out.push(`These open on another site or workspace, which the scan did not follow: ${away.slice(0, 12).join(", ")}${away.length > 12 ? ` and ${away.length - 12} more` : ""}.`);
   if (audit.counts.idle) out.push("“Idle” means that the scan looked at the whole list and saw no recent work. It cannot see why. Ask the people who would use a feature before you drop it.");
   if (!scan.since) out.push("Nobody confirmed that the company has used the app for over a year, so an empty list is “not yet known” and never “never used”.");
-  out.push(usage ? `The counts cover ${plural(usage.people, "person", "people")} from ${day(usage.from)} to ${day(usage.to)}. Work done by others, or at other times of year, is missing.` : "Nobody's daily use was counted. Lists and dates show what was done, not who does it or how.");
+  out.push(usage ? `The counts cover ${plural(usage.people, "person", "people")} from ${day(usage.from)} to ${day(usage.to)}${usage.gaps ? `, with counting on for ${plural(usage.windowDays, "day")} of that time` : ""}. Work done by others, or at other times of year, is missing.` : "Nobody's daily use was counted. Lists and dates show what was done, not who does it or how.");
   out.push("The scan saw what the signed-in account can see. Work done through an API or another system does not show here.");
   out.push("No data was exported. Save a copy, and read the contract, before you cancel anything.");
   return out;

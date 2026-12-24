@@ -68,6 +68,16 @@ test("staff agree, use the app, and send a file that holds counts only", async (
   await work.reload();
   await work.waitForTimeout(400);
   assert.equal(await work.locator("saas-usage-count").count(), 0);
+  // The same counts, as they would look a week after the person stopped.
+  await panel.evaluate(async () => {
+    const back = (day) => new Date(Date.parse(day) - 7 * 864e5).toISOString().slice(0, 10);
+    const { log } = await chrome.storage.local.get("log");
+    await chrome.storage.local.set({ log: JSON.parse(JSON.stringify(log).replace(/\d{4}-\d\d-\d\d/g, (day) => (day === log.until ? day : back(day)))) });
+  });
+  await panel.reload();
+  await panel.waitForSelector("text=Counting has ended");
+  const late = JSON.parse((await save(panel, '[data-do="save-count"]')).text);
+  assert.equal(late.to, new Date(Date.parse(usage.to) - 7 * 864e5).toISOString().slice(0, 10), "saving late does not add days");
 
   // Back in the admin's browser, two people's files are added.
   await panel.evaluate(async (all) => { await chrome.storage.local.clear(); await chrome.storage.local.set(all); }, saved);

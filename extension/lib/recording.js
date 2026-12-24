@@ -9,6 +9,7 @@ const DAY = 86400000;
 const HOST = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]*[a-z0-9])?(:\d{1,5})?$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const CODE = /^[a-z0-9]{8}$/;
+const isDay = (value) => typeof value === "string" && DATE.test(value) && !Number.isNaN(Date.parse(value));
 
 const addDays = (day, n) => new Date(Date.parse(day) + n * DAY).toISOString().slice(0, 10);
 // Days are the person's own days: an evening in California is not yet tomorrow.
@@ -37,7 +38,7 @@ export function makeSetup({ scan, days = 30, now = new Date().toISOString() }) {
 export function readSetup(text, now = new Date().toISOString(), domainOf = () => null) {
   const problem = "This is not a setup file from the usage audit.";
   const file = parse(text, problem);
-  if (file.type !== "saas-rebuild/usage-setup" || file.version !== 1 || !HOST.test(file.app?.host || "") || !DATE.test(file.until || "")) throw new Error(problem);
+  if (file.type !== "saas-rebuild/usage-setup" || file.version !== 1 || !HOST.test(file.app?.host || "") || !isDay(file.until)) throw new Error(problem);
   if (file.until < localDay(now)) throw new Error("This count has already ended. Ask for a new setup file.");
   if (file.until > addDays(localDay(now), MAX_DAYS)) throw new Error("A count can run for at most 90 days.");
   // The address decides which site is asked for, never the file's own wording.
@@ -64,7 +65,34 @@ function keptKey(key, listed) {
 
 export function startLog(setup, { role, code, now = new Date().toISOString() }) {
   const { screens: listed, ...rest } = setup;
-  return { ...rest, listed, role: ROLES.includes(role) ? role : "Other", code, from: localDay(now), paused: false, screens: {} };
+  return { ...rest, listed, role: ROLES.includes(role) ? role : "Other", code, from: localDay(now), counted: [{ from: localDay(now) }], paused: false, screens: {} };
+}
+
+const lastDay = (log, now) => { const today = localDay(now); return today < log.until ? today : log.until; };
+
+/** Counting goes on or off. A day with it off from start to end is not one that the counts cover. */
+export function turn(log, on, now = new Date()) {
+  const runs = (log.counted ||= [{ from: log.from }]);
+  if (on) runs.push({ from: lastDay(log, now) });
+  else runs.at(-1).to ??= lastDay(log, now);
+}
+
+/** Runs of days, with those that touch made one, so a pause within a day does not show. */
+function joined(runs) {
+  const out = [];
+  for (const { from, to } of runs) {
+    const before = out.at(-1);
+    if (before && from <= addDays(before.to, 1)) before.to = to > before.to ? to : before.to;
+    else out.push({ from, to: to > from ? to : from });
+  }
+  return out;
+}
+
+/** Each day that a person's file covers. */
+function daysOf(file) {
+  const days = new Set();
+  for (const { from, to } of file.counted || [file]) for (let day = from; day <= to; day = addDays(day, 1)) days.add(day);
+  return days;
 }
 
 /** Add one opened screen or pressed button. Returns "ended" once the count is over. */
@@ -86,17 +114,20 @@ export function addEvent(log, { kind, url, label = "", at = new Date() }) {
 }
 
 export function makeUsageFile(log, now = new Date().toISOString()) {
-  const today = localDay(now);
-  return { type: "saas-rebuild/usage-file", version: 1, app: log.scope.host, code: log.code, role: log.role, from: log.from, to: today < log.until ? today : log.until, screens: log.screens };
+  const counted = joined((log.counted || [{ from: log.from }]).map(({ from, to }) => ({ from, to: to ?? lastDay(log, now) })));
+  return { type: "saas-rebuild/usage-file", version: 1, app: log.scope.host, code: log.code, role: log.role, from: counted[0].from, to: counted.at(-1).to, counted, screens: log.screens };
 }
 
 /** Check a staff file and rebuild it from known shapes, so nothing else in it survives. */
 export function readUsageFile(text, scan) {
   const problem = "This is not a usage file from the usage audit.";
   const file = parse(text, problem);
-  if (file.type !== "saas-rebuild/usage-file" || file.version !== 1 || !CODE.test(file.code || "") || !DATE.test(file.from || "") || !DATE.test(file.to || "")
-    || file.to < file.from || typeof file.screens !== "object" || !file.screens) throw new Error(problem);
+  if (file.type !== "saas-rebuild/usage-file" || file.version !== 1 || !CODE.test(file.code || "") || !isDay(file.from) || !isDay(file.to)
+    || file.to < file.from || file.to > addDays(file.from, MAX_DAYS) || typeof file.screens !== "object" || !file.screens) throw new Error(problem);
   if (file.app !== scan.scope.host) throw new Error(`This file is for ${String(file.app).slice(0, 80)}, not ${scan.scope.host}.`);
+  const counted = (Array.isArray(file.counted) ? file.counted : [file]).filter((r) => isDay(r?.from) && isDay(r?.to) && file.from <= r.from && r.from <= r.to && r.to <= file.to).slice(0, MAX_DAYS).map(({ from, to }) => ({ from, to }));
+  if (!counted.length) throw new Error(problem);
+  const covered = daysOf({ counted });
   const known = new Set(Object.values(scan.pages).flatMap((p) => [p.key, p.alias]).filter(Boolean));
   const screens = {};
   for (const [raw, value] of Object.entries(file.screens).slice(0, 2000)) {
@@ -104,19 +135,23 @@ export function readUsageFile(text, scan) {
     const key = keptKey(raw, known);
     const target = (screens[key] ||= { opens: 0, days: [], actions: {} });
     target.opens += whole(value.opens);
-    const days = Array.isArray(value.days) ? value.days.filter((d) => DATE.test(d) && d >= file.from && d <= file.to) : [];
+    const days = Array.isArray(value.days) ? value.days.filter((d) => covered.has(d)) : [];
     target.days = [...new Set([...target.days, ...days])].sort();
     for (const [label, n] of Object.entries(value.actions || {}).slice(0, 100)) {
       const name = label === "Other button" ? label : safeLabel(label);
       if (name && whole(n)) target.actions[name] = (target.actions[name] || 0) + whole(n);
     }
   }
-  return { type: file.type, version: 1, app: file.app, code: file.code, role: ROLES.includes(file.role) ? file.role : "Other", from: file.from, to: file.to, screens };
+  return { type: file.type, version: 1, app: file.app, code: file.code, role: ROLES.includes(file.role) ? file.role : "Other", from: file.from, to: file.to, counted, screens };
 }
+
+const size = (file) => Object.values(file.screens).reduce((sum, { opens, actions }) => sum + opens + Object.values(actions).reduce((a, b) => a + b, 0), 0);
+/** Counts only grow, so of two files saved on one day the fuller one is newer. */
+const isNewer = (file, than) => file.to > than.to || (file.to === than.to && size(file) >= size(than));
 
 export function mergeUsage(files) {
   const latest = new Map();
-  for (const file of files) if (!latest.has(file.code) || latest.get(file.code).to <= file.to) latest.set(file.code, file);
+  for (const file of files) if (!latest.has(file.code) || isNewer(file, latest.get(file.code))) latest.set(file.code, file);
   const people = [...latest.values()];
   if (!people.length) return null;
   const from = people.map((f) => f.from).sort()[0];
@@ -132,5 +167,7 @@ export function mergeUsage(files) {
       for (const [name, n] of Object.entries(value.actions)) screen.actions[name] = (screen.actions[name] || 0) + n;
     }
   }
-  return { people: people.length, roles: [...new Set(people.map((f) => f.role))].sort(), from, to, windowDays: Math.round((Date.parse(to) - Date.parse(from)) / DAY) + 1, screens };
+  // How often a screen is used is measured against the days that somebody was being counted.
+  const windowDays = new Set(people.flatMap((f) => [...daysOf(f)])).size;
+  return { people: people.length, roles: [...new Set(people.map((f) => f.role))].sort(), from, to, windowDays, gaps: windowDays < daysOf({ from, to }).size, screens };
 }
