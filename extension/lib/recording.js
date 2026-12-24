@@ -54,6 +54,13 @@ export function readSetup(text, now = new Date().toISOString(), domainOf = () =>
   };
 }
 
+/** Screens on the admin's list keep their address, also above a record; any other keeps listed words only. */
+function keptKey(key, listed) {
+  if (listed.has(key)) return key;
+  const [list] = key.split("/:id");
+  return listed.has(list) ? list + safePath(key.slice(list.length)) : safePath(key);
+}
+
 export function startLog(setup, { role, code, now = new Date().toISOString() }) {
   const { screens: listed, ...rest } = setup;
   return { ...rest, listed, role: ROLES.includes(role) ? role : "Other", code, from: localDay(now), paused: false, screens: {} };
@@ -66,8 +73,7 @@ export function addEvent(log, { kind, url, label = "", at = new Date() }) {
   if (log.paused || !inScope(url, log.scope)) return "ignored";
   const exact = screenKey(url, log);
   if (isSignIn(exact)) return "ignored";
-  // Screens on the admin's list keep their address; any other keeps listed words only.
-  const key = log.listed.includes(exact) ? exact : safePath(exact);
+  const key = keptKey(exact, new Set(log.listed));
   const screen = (log.screens[key] ||= { opens: 0, days: [], actions: {} });
   if (!screen.days.includes(day)) screen.days.push(day);
   if (kind === "open") screen.opens += 1;
@@ -94,7 +100,7 @@ export function readUsageFile(text, scan) {
   const screens = {};
   for (const [raw, value] of Object.entries(file.screens).slice(0, 2000)) {
     if (!raw.startsWith("/") || !value || typeof value !== "object") continue;
-    const key = known.has(raw) ? raw : safePath(raw);
+    const key = keptKey(raw, known);
     const target = (screens[key] ||= { opens: 0, days: [], actions: {} });
     target.opens += whole(value.opens);
     const days = Array.isArray(value.days) ? value.days.filter((d) => DATE.test(d) && d >= file.from && d <= file.to) : [];

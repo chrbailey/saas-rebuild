@@ -1,6 +1,6 @@
 // The scan: which page to open next, what to keep from it, and when to stop.
 // The driver opens and reads pages; everything else here is plain data.
-import { accountIds, asksForPart, inScope, isRecordRoute, learnParams, linkRisk, screenKey } from "./routes.js";
+import { accountIds, asksForPart, inScope, isRecordRoute, learnParams, linkRisk, otherWorkspace, screenKey } from "./routes.js";
 import { NO_NAME, classifyRoute, nameFromKey, readsLikeAFeature, screenName, tidy } from "./classify.js";
 import { safeLabel, safePath } from "./words.js";
 
@@ -66,7 +66,7 @@ function nameOf(item, title, key) {
 
 /** Learn which parameters tell screens apart, and bring the waiting keys up to date. */
 function learn(scan, links) {
-  const params = learnParams(links.filter((link) => inScope(link.href, scan.scope)), new Set(scan.accounts), scan.params);
+  const params = learnParams(links.filter((link) => inScope(link.href, scan.scope)), new Set(scan.accounts), scan.params, scan.scope);
   if (JSON.stringify(params) === JSON.stringify(scan.params)) return;
   scan.params = params;
   const keys = new Set();
@@ -123,7 +123,8 @@ function takeLinks(scan, links, page, { unsure, wanted = new Set() }) {
     const { key } = link;
     const group = groupName(link.group);
     const menu = link.area === "nav";
-    const risk = linkRisk(link, scan.scope.host) || (new URL(link.href).hostname.startsWith("www.") && !scan.scope.host.startsWith("www.") ? "help" : null);
+    const risk = linkRisk(link, scan.scope.host) || (new URL(link.href).hostname.startsWith("www.") && !scan.scope.host.startsWith("www.") ? "help" : null)
+      || (otherWorkspace(link.href, scan.scope) ? "leaves-the-app" : null);
     if (risk) {
       if (risk !== "not-a-page") skip(scan, risk, link, key, page);
       continue;
@@ -181,14 +182,14 @@ function takeLinks(scan, links, page, { unsure, wanted = new Set() }) {
 const countLeftOut = (scan) => { scan.notOpened = Object.keys(scan.over).length + Object.keys(scan.lost).length; };
 
 const OTHER_MENU = "some with a name that could be a person's";
-const BLANK = { title: "", actions: [], tables: [], seats: [], fields: 0, switches: 0, rowLinks: 0, empty: false, ever: false, failed: false, failures: [], content: false, filtered: null, hidden: false, settled: true, blocks: [], controls: [], lock: null };
+const BLANK = { title: "", actions: [], tables: [], seats: [], fields: 0, switches: 0, rowLinks: 0, empty: false, ever: false, failed: false, background: [], content: false, filtered: null, hidden: false, settled: true, blocks: [], controls: [], lock: null };
 
 function pageFrom(scan, item, facts, key) {
   const name = nameOf(item, facts.title, key);
   return {
     key, name, group: item.group || "", ...classifyRoute(name === NO_NAME ? "" : name, key), status: "opened",
     alias: null, menu: item.area === "nav" && Boolean(item.label), title: safeLabel(facts.title), actions: [...new Set(facts.actions.map(safeLabel))].filter((a) => a && a !== "…").slice(0, 20),
-    fields: facts.fields, switches: facts.switches, rowLinks: facts.rowLinks, empty: facts.empty, ever: Boolean(facts.ever), failed: Boolean(facts.failed), failures: facts.failures || [], content: Boolean(facts.content), seats: facts.seats,
+    fields: facts.fields, switches: facts.switches, rowLinks: facts.rowLinks, empty: facts.empty, ever: Boolean(facts.ever), failed: Boolean(facts.failed), background: facts.background || [], content: Boolean(facts.content), seats: facts.seats,
     filtered: facts.filtered || (facts.url && asksForPart(facts.url, scan) ? "its address asks for part of the list" : null),
     blocks: [...(facts.blocks || [])], controls: facts.controls || [], lock: facts.lock || null, via: item.via || null,
     hidden: facts.hidden, settled: facts.settled,

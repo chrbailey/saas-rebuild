@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { classifyRoute, nameFromKey, recordsWork, screenName } from "../../extension/lib/classify.js";
+import { NO_NAME, classifyRoute, isQueue, nameFromKey, recordsWork, screenName } from "../../extension/lib/classify.js";
 
 test("a set-up list is never mistaken for a list of work done", () => {
   const cases = [
@@ -30,4 +30,13 @@ test("lists that grow with work are told apart from lists of people and things",
   for (const name of ["Invoices", "Sales orders", "Tickets", "Campaigns", "Pay runs"]) assert.equal(recordsWork(name), true, name);
   for (const name of ["Employees", "Vendors", "Products", "Assets", "Leases", "Contracts", "Warehouses", "Kudos"]) assert.equal(recordsWork(name), false, name);
   assert.equal(recordsWork("Unnamed screen", "/ap/bills"), true);
+});
+
+test("the address of a sister site names a screen only when nothing else does", () => {
+  assert.equal(nameFromKey("/@billing/reports"), "Reports");
+  assert.equal(nameFromKey("/@billing"), "Billing");
+  assert.equal(nameFromKey("/@~0123abcd"), NO_NAME);
+  assert.equal(classifyRoute("", "/@billing/orders").type, "data", "orders kept at billing.example.com are still orders");
+  assert.equal(isQueue("Orders", "/@approvals/orders"), true);
+  assert.equal(isQueue("Orders", "/@billing/orders"), false);
 });

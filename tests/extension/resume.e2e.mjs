@@ -1,16 +1,23 @@
 // Signing out in the middle, going on, and adding a page by hand.
 import assert from "node:assert/strict";
-import test, { after, before } from "node:test";
+import { describe, test } from "node:test";
 import { finished, opened, start, startScan, stored } from "./browser.mjs";
 import { TRUTH } from "./fixture-app.mjs";
 
 const names = (scan) => [...new Set(Object.values(scan.pages).filter((p) => !p.key.includes("?")).map((p) => p.name))].sort();
 const everything = [...Object.keys(TRUTH), "Unnamed screen"].sort();
-let run, app;
-before(async () => { run = await start(); app = run.app; });
-after(() => run?.stop());
 
-test("a scan stopped by a sign-out goes on after signing in", async () => {
+/** Each test has a browser of its own, so they can run side by side. */
+const inBrowser = (name, body) => test(name, async () => {
+  const run = await start();
+  try {
+    await body(run, run.app);
+    assert.deepEqual(run.errors, [], "no page of the extension reported an error");
+  } finally { await run.stop(); }
+});
+
+describe("stopping and going on", { concurrency: 2 }, () => {
+inBrowser("a scan stopped by a sign-out goes on after signing in", async (run, app) => {
   const panel = await run.openPanel();
   const key = `scan:${app.host}`;
   await startScan(panel);
@@ -38,11 +45,9 @@ test("a scan stopped by a sign-out goes on after signing in", async () => {
   await panel.close();
 });
 
-test("closing the panel in the middle loses no page and gives editing back", async () => {
+inBrowser("closing the panel in the middle loses no page and gives editing back", async (run, app) => {
   let panel = await run.openPanel();
   const key = `scan:${app.host}`;
-  await panel.click('[data-do="forget"]');
-  await panel.click('[data-do="forget"]');
   await startScan(panel);
   await opened(panel, 5);
   assert.equal(await run.rules(), 3);
@@ -59,7 +64,11 @@ test("closing the panel in the middle loses no page and gives editing back", asy
   const scan = await stored(panel, key);
   assert.equal(scan.status, "done");
   assert.deepEqual(names(scan), everything);
+  // Deleting the scan takes two clicks, and leaves nothing behind.
+  await panel.click('[data-do="forget"]');
+  await panel.click('[data-do="forget"]');
+  await panel.waitForSelector("#allowed");
+  assert.equal(await stored(panel, key), undefined);
   await panel.close();
 });
-
-test("no page of the extension reported an error", () => assert.deepEqual(run.errors, []));
+});

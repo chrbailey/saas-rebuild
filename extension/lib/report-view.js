@@ -85,7 +85,7 @@ function limits(audit, scan, usage) {
   const acted = [...new Set((scan.skipped["changes-data"] || []).map((item) => item.label))].filter((label) => label && !label.includes("…"));
   if (acted.length) out.push(`These links sound as if opening them would change something, so the scan did not: ${acted.slice(0, 12).join(", ")}${acted.length > 12 ? ` and ${acted.length - 12} more` : ""}. If one is a normal screen, open it yourself and use “Add the page I'm on”.`);
   const away = [...new Set((scan.skipped["leaves-the-app"] || []).map((item) => item.label))].filter((label) => label && label !== NO_NAME && !label.includes("…"));
-  if (away.length) out.push(`These open on another site, which the scan did not follow: ${away.slice(0, 12).join(", ")}${away.length > 12 ? ` and ${away.length - 12} more` : ""}.`);
+  if (away.length) out.push(`These open on another site or workspace, which the scan did not follow: ${away.slice(0, 12).join(", ")}${away.length > 12 ? ` and ${away.length - 12} more` : ""}.`);
   if (audit.counts.idle) out.push("“Idle” means that the scan looked at the whole list and saw no recent work. It cannot see why. Ask the people who would use a feature before you drop it.");
   if (!scan.since) out.push("Nobody confirmed that the company has used the app for over a year, so an empty list is “not yet known” and never “never used”.");
   out.push(usage ? `The counts cover ${plural(usage.people, "person", "people")} from ${day(usage.from)} to ${day(usage.to)}. Work done by others, or at other times of year, is missing.` : "Nobody's daily use was counted. Lists and dates show what was done, not who does it or how.");

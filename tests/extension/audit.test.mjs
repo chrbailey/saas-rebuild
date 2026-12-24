@@ -153,3 +153,23 @@ test("a frame that most pages share explains nothing about one of them", () => {
   const audit = buildAudit({ scan: scanOf(pages), now: NOW });
   assert.deepEqual(Object.fromEntries(audit.rows.map((r) => [r.name, r.bucket])), { Quotes: "idle", Invoices: "idle", Bills: "unknown", Payroll: "unknown", Orders: "idle", Deals: "idle" });
 });
+
+test("a failed load never helps to call a screen idle, however many pages share it", () => {
+  const names = ["Invoices", "Orders", "Quotes", "Bills"];
+  const audit = (extra) => buildAudit({ scan: scanOf(names.map((name) => page(name, "/" + name.toLowerCase(), { empty: true, ...extra }))), now: NOW }).rows.map((row) => row.bucket);
+  assert.deepEqual(audit({}), ["idle", "idle", "idle", "idle"]);
+  assert.deepEqual(audit({ failed: true }), ["unknown", "unknown", "unknown", "unknown"]);
+  assert.deepEqual(audit({ background: ["~00000001"] }), ["idle", "idle", "idle", "idle"], "a usage counter that fails on every page");
+  const one = buildAudit({ scan: scanOf(names.map((name, i) => page(name, "/" + name.toLowerCase(), { empty: true, background: i ? [] : ["~00000001"] }))), now: NOW });
+  assert.deepEqual(one.rows.map((row) => row.bucket).sort(), ["idle", "idle", "idle", "unknown"], "on one page only, it may be the list");
+});
+
+test("a module at an address whose name is not kept is not offered while staff use it", () => {
+  const quiet = (name, key) => page(name, key, { group: "Marketing", tables: [list(0, 0)], empty: true });
+  const scan = scanOf([quiet("Campaigns", "/@~0123abcd/campaigns"), quiet("Contacts", "/@~0123abcd/contacts")]);
+  const answers = Object.fromEntries(Object.keys(scan.pages).map((key) => [key, "fine"]));
+  const audit = (screens) => buildAudit({ scan, answers, now: NOW, usage: mergeUsage([{ code: "abcd2345", role: "Sales", from: "2026-12-01", to: "2026-12-20", screens }]) });
+  const opened = { opens: 3, days: ["2026-12-02"], actions: {} };
+  assert.deepEqual(audit({ "/orders": opened }).cancel.map((c) => c.what), ["Marketing"]);
+  assert.deepEqual(audit({ "/@x/segments": opened }).cancel, []);
+});

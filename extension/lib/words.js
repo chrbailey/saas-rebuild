@@ -130,26 +130,35 @@ export function code(text) {
   return "~" + (hash >>> 0).toString(16).padStart(8, "0");
 }
 
+/** "/@billing/reports" is "/reports" at another address of the app: ["/@billing", "/reports"]. */
+export function splitHost(key) {
+  const [, host = "", rest] = String(key).match(/^(\/@[^/?#]*)?([^]*)$/);
+  return [host, rest];
+}
+const listedHost = (host) => host.slice(2).split(/[-.]/).every((part) => part && knownWord(part));
+
 /** An address key from routeKey() with every unlisted word replaced by a code. */
 export function maskKey(key) {
-  const [route, query = ""] = String(key).split("?");
+  const [host, rest] = splitHost(key);
+  const [route, query = ""] = rest.split("?");
   const path = route.split("#").map((half) => half.split("/").map((s, i, all) => (safeSegment(s, i, all) === ":x" ? code(s) : s)).join("/")).join("#");
   const kept = query.split("&").filter(Boolean).map((pair) => {
     if (pair === ":id") return pair;
     const [name, value = ""] = pair.split("=");
     return `${name}=${/^\d{1,12}$/.test(value) || value.split(/[-_]/).every(knownWord) ? value : code(value)}`;
   });
-  return path + (kept.length ? "?" + kept.join("&") : "");
+  return (host && !listedHost(host) ? "/@" + code(host.slice(2)) : host) + path + (kept.length ? "?" + kept.join("&") : "");
 }
 
 /** Keep only listed words in an address key from routeKey(). */
 export function safePath(key) {
-  const [route, query = ""] = String(key).split("?");
+  const [host, rest] = splitHost(key);
+  const [route, query = ""] = rest.split("?");
   const path = route.split("#").map((half) => half.split("/").map(safeSegment).join("/")).join("#");
   const kept = query.split("&").filter((pair) => {
     if (pair === ":id" || /^rectype=\d{1,6}$/.test(pair)) return true;
     const [name, value] = pair.split("=");
     return Boolean(name && value && value.split(/[-_]/).every(knownWord));
   });
-  return path + (kept.length ? "?" + kept.join("&") : "");
+  return (host && !listedHost(host) ? "/@x" : host) + path + (kept.length ? "?" + kept.join("&") : "");
 }

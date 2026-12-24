@@ -33,19 +33,19 @@ const listLength = (table) => Math.max(table.total?.value ?? 0, table.rows);
 const isWhole = (table) => Boolean(table.total) && table.rows >= table.total.value && !table.total.atLeast && !table.total.about && !table.more;
 
 /**
- * Codes of text, controls, and refused requests that at least half of the app's pages show. They
- * belong to the frame around the pages, such as a side menu, not to one screen.
+ * Codes of text, controls, and refused usage counters that at least half of the app's pages show.
+ * They belong to the frame around the pages, such as a side menu, not to one screen.
  */
 function frameOf(pages) {
   const seen = new Map();
   const read = pages.filter((p) => ["opened", "locked"].includes(p.status));
-  for (const page of read) for (const code of new Set([...(page.blocks || []), ...(page.controls || []), ...(page.failures || []), page.lock].filter(Boolean))) seen.set(code, (seen.get(code) || 0) + 1);
+  for (const page of read) for (const code of new Set([...(page.blocks || []), ...(page.controls || []), ...(page.background || []), page.lock].filter(Boolean))) seen.set(code, (seen.get(code) || 0) + 1);
   return new Set([...seen].filter(([, n]) => n >= Math.max(3, read.length / 2)).map(([code]) => code));
 }
 
 /** Why the page cannot speak for the whole list, or null when it can. */
 function limitOn(page, frame) {
-  if (page.failed || (page.failures || []).some((code) => !frame.has(code))) return "part of the page did not load";
+  if (page.failed || (page.background || []).some((code) => !frame.has(code))) return "part of the page did not load";
   if (page.filtered) return page.filtered;
   if (PART_NAME.test(page.name)) return "its name says it shows part of a list";
   if (isQueue(page.name, page.key)) return "a queue can be quiet because the work in it is done";

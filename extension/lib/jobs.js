@@ -105,7 +105,8 @@ const LEFT_CLOSED = ["changes-data", "leaves-the-app"];
 export function cancelCandidates(rows, seats, scan = {}) {
   const group = new Map(rows.map((row) => [row.key, row.group]));
   const within = scan.within || {};
-  const head = (key) => key.split(/[/?#]/).filter((part) => part && !part.startsWith(":"))[0];
+  // Staff files hold "/@x" for every address whose name is not kept, so all of those count as one.
+  const head = (key) => key.replace(/^\/@~\w+/, "/@x").split(/[/?#]/).filter((part) => part && !part.startsWith(":"))[0];
   /** The modules a page belongs to: its own in the menu, or those of the pages that link to it. */
   const linked = (key, seen = new Set()) => {
     if (seen.has(key)) return [];

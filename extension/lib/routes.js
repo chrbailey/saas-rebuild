@@ -43,6 +43,26 @@ export function inScope(url, scope) {
   return Boolean(scope.domain) && (u.hostname === scope.domain || u.hostname.endsWith("." + scope.domain));
 }
 
+/** The part of a sister address that differs from the app's own: "billing" for billing.example.com. */
+function sisterOf(u, scope) {
+  const own = (host) => host.replace(/^www\./, "");
+  if (!scope?.domain || own(u.host) === own(scope.host)) return "";
+  const part = own(u.hostname) === scope.domain ? "www" : u.hostname.slice(0, -scope.domain.length - 1);
+  return part + (u.port && "-" + u.port);
+}
+
+/**
+ * Is this the workspace of another customer? "zanzibar.example.com" and
+ * "acme.example.com" differ only in a name that a customer chose.
+ */
+export function otherWorkspace(url, scope) {
+  const u = parse(url);
+  if (!u || !scope?.domain || !u.host.endsWith("." + scope.domain) || !scope.host.endsWith("." + scope.domain)) return false;
+  const [[first, ...rest], [mine, ...ours]] = [u.host, scope.host].map((host) => host.slice(0, -scope.domain.length - 1).split("."));
+  const odd = (label) => label.split("-").filter((part) => part && !knownWord(part));
+  return rest.join(".") === ours.join(".") && odd(first).length > 0 && odd(mine).length > 0 && !odd(first).some((part) => odd(mine).includes(part));
+}
+
 function decode(segment) {
   try { return decodeURIComponent(segment); } catch { return segment; }
 }
@@ -65,7 +85,7 @@ function rawSegments(url) {
 }
 
 /** Signing in and out is not a feature of the app. */
-export const isSignIn = (key) => /^\/(.*\/)?(log[-_]?(in|out|off)|sign[-_]?(in|out|on|off|up)|sso|saml|oauth2?|authenticate|mfa|2fa|(forgot|reset)[-_]password)([/?#]|$)/i.test(key);
+export const isSignIn = (key) => /^\/(.*\/)?(log[-_]?(in|out|off)|sign[-_]?(in|out|on|off|up)|sso|saml|oauth2?|authenticate|mfa|2fa|(forgot|reset)[-_]password)([/?#]|$)/i.test(key.replace("/@", "/"));
 
 /**
  * Codes of the segments that name the customer's account rather than a screen
@@ -111,18 +131,21 @@ function pathKey(path, accounts) {
 
 /**
  * One key per screen: no record numbers, account numbers, sorting, or paging.
- * `params` names the parameters that tell screens at one address apart.
+ * `params` names the parameters that tell screens at one address apart. A screen
+ * at a sister address of `scope` starts with "/@" and the part that differs.
  */
-export function routeKey(url, accounts = new Set(), params = {}) {
+export function routeKey(url, accounts = new Set(), params = {}, scope = null) {
   const u = parse(url);
   if (!u) return "";
+  const sister = sisterOf(u, scope);
+  const full = (path) => (sister ? "/@" + sister + (path === "/" ? "" : path) : path);
   let key = pathKey(u.pathname, accounts);
   const hash = u.hash.match(/^#!?(\/.*)$/);
   if (hash) {
     const inner = parse("https://x.invalid" + hash[1]);
     if (inner && inner.pathname !== "/") key = (key === "/" ? "/" : key) + "#" + pathKey(inner.pathname, accounts);
   }
-  const told = params[maskKey(key)] || [];
+  const told = params[maskKey(full(key))] || [];
   // "/app#invoices" is a screen only where the menu itself uses such addresses.
   if (told.includes("#") && plainHash(u)) key += "#" + pathKey(plainHash(u), accounts);
   const kept = [];
@@ -135,23 +158,23 @@ export function routeKey(url, accounts = new Set(), params = {}) {
     else if (/^([a-z]+_?)?id$/i.test(name) && !OWNER_ID.test(name) && value) record = true;
   }
   if (record) kept.push(":id");
-  return key + (kept.length ? "?" + kept.sort((a, b) => (a === ":id") - (b === ":id") || (a < b ? -1 : 1)).join("&") : "");
+  return full(key) + (kept.length ? "?" + kept.sort((a, b) => (a === ":id") - (b === ":id") || (a < b ? -1 : 1)).join("&") : "");
 }
 
 /** The key that is kept: routeKey() with every unlisted word replaced by a code. */
-export const screenKey = (url, { accounts = [], params = {} } = {}) => maskKey(routeKey(url, new Set(accounts), params));
+export const screenKey = (url, { accounts = [], params = {}, scope = null } = {}) => maskKey(routeKey(url, new Set(accounts), params, scope));
 
 const SCREEN_ID = /^(menu|action|module|view|screen|page)_?id$/i;
 // Filters, sorting, paging, people, and bookkeeping never make a new screen.
 const SAME_SCREEN = /^(status|state|sort.*|order|order_?by|dir|direction|filters?|q|query|search|date.*|from|to|since|until|period|range|lang.*|locale|theme|page_?(no|num|number|size)|per_?page|limit|offset|cursor|start|ref|referrer|source|src|whence|sc|ts?|v|utm_.*|return.*|redirect.*|next|back|continue|owner|assignee|user|email|contact|customer|.*(token|secret|session|csrf|xsrf|auth|signature|key))$/i;
 
 /** Which parameters tell menu entries at one address apart, such as ?type= in NetSuite. */
-export function learnParams(links, accounts, params = {}) {
+export function learnParams(links, accounts, params = {}, scope = null) {
   const groups = new Map();
   for (const { href, text, area, route } of links) {
     const u = parse(href);
     if (!u || area !== "nav" || !/\p{L}{2}/u.test(text) || /^(next|prev(ious)?|first|last)\b/i.test(text)) continue;
-    const path = maskKey(routeKey(href, accounts).split("?")[0]);
+    const path = maskKey(routeKey(href, accounts, {}, scope).split("?")[0]);
     if (!groups.has(path)) groups.set(path, []);
     groups.get(path).push({ text, hash: route ? plainHash(u) : "", values: new Map(paramsOf(u).map(([name, value]) => [name.toLowerCase(), value])) });
   }
@@ -176,10 +199,10 @@ const PICKS = /(stage|status|state|region|owner|assign|category|priority|source|
 const WHOLE_VIEW = /^(all|any|list|table|grid|board|kanban|cards?|default|index|main|overview|0|false|no)$|(^|[-_])all($|[-_])/i;
 
 /** Does the address itself ask for part of a list, such as ?assignee=me? */
-export function asksForPart(url, { accounts = [], params = {} } = {}) {
+export function asksForPart(url, { accounts = [], params = {}, scope = null } = {}) {
   const u = parse(url);
   if (!u) return false;
-  const told = params[maskKey(routeKey(url, new Set(accounts)).split("?")[0].split("#")[0])] || [];
+  const told = params[maskKey(routeKey(url, new Set(accounts), {}, scope).split("?")[0].split("#")[0])] || [];
   return paramsOf(u).some(([raw, value]) => {
     const name = raw.toLowerCase();
     if (!value.trim() || BOOKKEEPING.test(name) || WHOLE_VIEW.test(value)) return false;

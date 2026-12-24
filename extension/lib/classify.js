@@ -1,6 +1,6 @@
 // What kind of screen this is. The kind decides what its record count can prove:
 // invoices on a list were used; workflows on a list were only set up.
-import { knownWord, safePath } from "./words.js";
+import { knownWord, safePath, splitHost } from "./words.js";
 
 const has = (words) => new RegExp(`\\b(${words})\\b`, "i");
 const RULES = [
@@ -33,7 +33,8 @@ const WORK = has("invoices?|estimates?|quotes?|quotations?|proposals?|orders?|sa
   + "calls?|meetings?|appointments?|bookings?|reservations?|tasks?|issues?|timesheets?|time entries|time tracking|jobs?|inspections?|visits?|shipments?|deliveries|returns|transfers?|"
   + "applicants?|candidates?|time off|leave|payroll|pay runs?|reviews?|journal entries|journals?|transactions?|deposits?|approvals?|donations?|campaigns?|emails?|events?");
 
-const plainWords = (key) => key.replace(/[?#=&]/g, "/").split("/").filter((s) => s && !/^[:~]/.test(s)).join(" ").replace(/[-_.]/g, " ");
+// "billing.example.com/orders" holds orders, not billing settings.
+const plainWords = (key) => splitHost(key)[1].replace(/[?#=&]/g, "/").split("/").filter((s) => s && !/^[:~]/.test(s)).join(" ").replace(/[-_.]/g, " ");
 
 /** @returns {{type: string, kind: string}} kind uses the feature-inventory vocabulary. */
 export function classifyRoute(label, key = "") {
@@ -66,15 +67,16 @@ const QUEUE = new RegExp([
 ].join("|"), "i");
 // Many apps hide what is done here, so "No tasks" can mean "all done". "No tasks yet" cannot.
 const CLEARED = has("tasks?|to-?dos?|conversations?|messages?|chats?|requests?|alerts?|reminders?|activities|tickets?|cases?|issues?|incidents?|notifications?|follow-?ups?|work orders?|mail");
-export const isQueue = (name, key = "") => [name === NO_NAME ? "" : name, plainWords(key)].some((text) => QUEUE.test(text));
+export const isQueue = (name, key = "") => [name === NO_NAME ? "" : name, plainWords(key), splitHost(key)[0].slice(2)].some((text) => QUEUE.test(text));
 export const isCleared = (name, key = "") => isQueue(name, key) || [name === NO_NAME ? "" : name, plainWords(key)].some((text) => CLEARED.test(text));
 
 const titled = (words) => words.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
 
 /** The last meaningful part of an address, as a name. */
 export function nameFromKey(key) {
-  const segments = key.split("?")[0].split(/[/#]/).filter((s) => s && !s.startsWith(":") && !/^(app|index|list|view|all|home|\d-\d+)$/.test(s));
-  const last = safePath((key.startsWith("/app/") ? "/app/" : "/") + (segments.at(-1) || "home")).split("/").pop();
+  const [host, rest] = splitHost(key);
+  const segments = rest.split("?")[0].split(/[/#]/).filter((s) => s && !s.startsWith(":") && !/^(app|index|list|view|all|home|\d-\d+)$/.test(s));
+  const last = safePath((rest.startsWith("/app/") ? "/app/" : "/") + (segments.at(-1) || host.slice(2) || "home")).split("/").pop();
   return last === ":x" ? NO_NAME : titled(last.replace(/\.\w+$/, "").split(/[-_]/)).slice(0, 60) || "Home";
 }
 

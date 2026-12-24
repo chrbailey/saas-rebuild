@@ -40,6 +40,30 @@ test("menus come first, and acting or outside addresses are listed instead of op
   assert.deepEqual(scan.unopened, ["Reports", "some with a name that could be a person's"]);
 });
 
+test("two screens with the same path at two addresses of the app are both opened", async () => {
+  const reports = "https://billing.example.com/reports";
+  const { visited, driver } = app({
+    "/home": facts("/home", { links: nav(["/reports", "Reports", "Sales"], [reports, "Reports", "Accounting"], ["https://billing.example.com/", "Billing"]) }),
+    [reports]: { ...facts("/reports"), url: reports },
+    "https://billing.example.com/": { ...facts("/"), url: "https://billing.example.com/" },
+  });
+  const scan = await runScan(start(), driver, quick);
+  assert.deepEqual(visited, ["/home", "/reports", reports, "https://billing.example.com/"]);
+  assert.deepEqual(Object.values(scan.pages).map((page) => [page.key, page.name, page.group]).slice(1), [["/reports", "Reports", "Sales"], ["/@billing/reports", "Reports", "Accounting"], ["/@billing", "Billing", ""]]);
+});
+
+test("another customer's workspace is never opened", async () => {
+  const visited = [];
+  const mine = "https://zanzibar.example.com";
+  const scan = await runScan(createScan({ startUrl: mine + "/home", scope: { ...SCOPE, host: "zanzibar.example.com" }, since: "2021-03-01" }), { async visit(url) {
+    visited.push(url);
+    return { ...facts("/"), url, links: [["https://quillfeather.example.com/home", "Quillfeather"], ["https://quillfeather.example.com/orders", "Orders"], [mine + "/invoices", "Invoices"]].map(([href, text]) => ({ href, text, group: "", area: "nav" })) };
+  } }, quick);
+  assert.deepEqual(visited, [mine + "/home", mine + "/invoices"]);
+  assert.equal(scan.skipped["leaves-the-app"].length, 2);
+  assert.doesNotMatch(JSON.stringify({ ...scan, scope: null, queue: null }), /quillfeather/i);
+});
+
 test("customer names never enter the saved scan", async () => {
   const { visited, driver } = app({
     "/home": facts("/home", { links: nav(["/customers", "Customers"], ["/me", "Jane Smith"]), actions: ["Email Jane Smith"] }),

@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { addEvent, makeSetup, makeUsageFile, mergeUsage, readSetup, readUsageFile, startLog } from "../../extension/lib/recording.js";
 import { screenKey } from "../../extension/lib/routes.js";
+import { buildAudit } from "../../extension/lib/evidence.js";
 import { page, scanOf } from "./helpers.mjs";
 
 const NOW = "2026-12-01T09:00:00Z";
@@ -36,6 +37,15 @@ test("only listed words, counts, and days are kept", () => {
   assert.deepEqual(Object.keys(log.screens).sort(), [ABSTRACTS, "/customers/:id", "/orders", "/orders/:id"]);
   assert.deepEqual(log.screens["/orders"].actions, { "Email …": 1, "Other button": 1 });
   assert.doesNotMatch(JSON.stringify(log), /zanzibar|jane|smith|991/i);
+});
+
+test("the same path at another address of the app is counted as another screen", () => {
+  const whole = readSetup(JSON.stringify(makeSetup({ scan, days: 21, now: NOW })), NOW, () => "example.com");
+  const log = startLog(whole, { role: "Finance", code: "abcd2345", now: NOW });
+  for (const host of ["app", "billing", "zanzibar"]) addEvent(log, { kind: "open", url: `https://${host}.example.com/orders`, at: at("02") });
+  assert.deepEqual(Object.keys(log.screens), ["/orders", "/@billing/orders", "/@x/orders"]);
+  const usage = mergeUsage([readUsageFile(JSON.stringify(makeUsageFile(log, NOW)), scan)]);
+  assert.deepEqual(Object.entries(usage.screens).map(([key, value]) => [key, value.opens]), [["/orders", 1], ["/@billing/orders", 1], ["/@x/orders", 1]]);
 });
 
 test("counting ends by itself", () => {
@@ -114,4 +124,15 @@ test("a tab left open for days counts once on each day it is used", () => {
   now += 864e5;
   assert.deepEqual(seen("click"), ["open", "press"], "a tab that stayed in view all night");
   assert.deepEqual(seen("click"), ["press"]);
+});
+
+test("records opened by staff count for their list, also where its address is kept as a code", () => {
+  const scope = { ...scan.scope, domain: "example.com" };
+  const zanzibar = screenKey("https://zanzibar.example.com/orders", { scope });
+  const quiet = scanOf([page("Lease abstracts", ABSTRACTS), page("Orders", zanzibar)], { scope });
+  const log = startLog(readSetup(JSON.stringify(makeSetup({ scan: quiet, days: 21, now: NOW })), NOW, () => "example.com"), { role: "Finance", code: "abcd2345", now: NOW });
+  for (const url of ["https://app.example.com/abstracts/991", "https://zanzibar.example.com/orders/991/quillfeather"]) addEvent(log, { kind: "open", url, at: at("02") });
+  assert.deepEqual(Object.keys(log.screens), [`${ABSTRACTS}/:id`, `${zanzibar}/:id/:x`]);
+  const usage = mergeUsage([readUsageFile(JSON.stringify(makeUsageFile(log, NOW)), quiet)]);
+  assert.deepEqual(buildAudit({ scan: quiet, usage, now: NOW }).rows.map((row) => [row.key, row.bucket]).sort(), [[zanzibar, "used"], [ABSTRACTS, "used"]].sort());
 });

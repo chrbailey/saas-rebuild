@@ -123,6 +123,11 @@ python skills/saas-rebuild/tools/render_status.py runs/example
 - An empty page gets about seven seconds to fill. An app that says "nothing here"
   for longer than that before its list arrives can look idle.
 - It cannot see a filter that an app applies without showing it on the page.
+- An app can live at several addresses, such as `app.example.com` and
+  `billing.example.com`. The scan covers them and keeps their screens apart. It
+  does not open an address that looks like another customer's workspace.
+- When a request for data is refused on a page, an empty list there is "not yet
+  known", even if the same request is refused on every page.
 - Google, Microsoft, and Zoho share one sign-in across many products, so there it
   covers only the exact address you approve.
 

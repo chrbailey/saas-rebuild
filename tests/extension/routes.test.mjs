@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { accountIds, asksForPart, inScope, isRecordRoute, learnParams, linkRisk, productOf, routeKey, scopeFor, screenKey } from "../../extension/lib/routes.js";
+import { accountIds, asksForPart, inScope, isRecordRoute, isSignIn, learnParams, linkRisk, otherWorkspace, productOf, routeKey, scopeFor, screenKey } from "../../extension/lib/routes.js";
+import { maskKey, safePath } from "../../extension/lib/words.js";
 
 test("a page keeps one address key however it is reached", () => {
   const same = [
@@ -136,6 +137,35 @@ test("a parameter that tells two menu entries apart is kept; paging, filters, an
   assert.deepEqual(learnParams(nav(["/app?nav=1", "Invoices"], ["/app?nav=2", "Orders"]), new Set()), { "/app": ["nav"] });
   assert.notEqual(screenKey("https://app.example.com/list?kind=a", { params }), screenKey("https://app.example.com/list?kind=b", { params }));
   assert.equal(screenKey("https://app.example.com/list?kind=a&page=4", { params }), screenKey("https://app.example.com/list?kind=a", { params }));
+});
+
+test("the same path at another address of the app is another screen", () => {
+  const scope = scopeFor("https://app.example.com/home", "example.com");
+  const key = (url, more = {}) => screenKey(url, { scope, ...more });
+  assert.equal(key("https://app.example.com/reports"), "/reports");
+  assert.equal(key("https://billing.example.com/reports"), "/@billing/reports");
+  assert.equal(key("https://billing.example.com/"), "/@billing");
+  assert.equal(key("https://billing.example.com/reports/48213?page=2"), "/@billing/reports/:id");
+  assert.match(key("https://zanzibar.example.com/reports"), /^\/@~[0-9a-f]{8}\/reports$/, "a customer's name is not kept");
+  assert.equal(maskKey(key("https://zanzibar.example.com/reports")), key("https://zanzibar.example.com/reports"));
+  assert.equal(safePath(key("https://zanzibar.example.com/reports")), "/@x/reports");
+  assert.equal(safePath("/@x/reports"), "/@x/reports");
+  assert.equal(safePath("/@billing/reports"), "/@billing/reports");
+  assert.match(key("https://app.example.com:8443/reports"), /^\/@~[0-9a-f]{8}\/reports$/);
+  assert.notEqual(key("https://app.example.com:8443/reports"), key("https://app.example.com:9443/reports"));
+  const bare = scopeFor("https://example.com/", "example.com");
+  assert.equal(screenKey("https://www.example.com/reports", { scope: bare }), "/reports", "www is the same site");
+  const params = learnParams(["a", "b"].map((kind) => ({ href: `https://billing.example.com/list?kind=${kind}`, text: { a: "Bills", b: "Orders" }[kind], area: "nav" })), new Set(), {}, scope);
+  assert.deepEqual(params, { "/@billing/list": ["kind"] });
+  assert.notEqual(key("https://billing.example.com/list?kind=a", { params }), key("https://billing.example.com/list?kind=b", { params }));
+  assert.equal(asksForPart("https://billing.example.com/list?kind=a", { params, scope }), false);
+  assert.equal(isSignIn(key("https://login.example.com/")), true);
+});
+
+test("another customer's workspace is told from another part of the app", () => {
+  const other = (from, to) => otherWorkspace(`https://${to}/home`, scopeFor(`https://${from}/`, "example.com"));
+  for (const [from, to] of [["zanzibar.example.com", "quillfeather.example.com"], ["zanzibar.app.example.com", "quillfeather.app.example.com"]]) assert.equal(other(from, to), true, to);
+  for (const [from, to] of [["zanzibar.example.com", "zanzibar.example.com"], ["zanzibar.example.com", "billing.example.com"], ["app.example.com", "quillfeather.example.com"], ["zanzibar.app.example.com", "zanzibar.files.example.com"], ["zanzibar.example.com", "zanzibar-files.example.com"], ["zanzibar.example.com", "example.com"]]) assert.equal(other(from, to), false, `${from} to ${to}`);
 });
 
 test("the tax form 1099 is a feature, not a record number", () => {

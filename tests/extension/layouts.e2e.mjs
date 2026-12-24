@@ -336,11 +336,18 @@ test("a list that could not be loaded is not an empty one", async () => {
   const buckets = (done) => names.map((name) => done.row(name).bucket);
   const said = scanSite(site((name) => `<div role="alert">We could not load this list. Try again later.</div><p>No ${name.toLowerCase()} yet</p>`));
   const load = (name) => `<div id="l"></div><script>fetch("/api/${name.toLowerCase()}").then((r)=>r.ok?r.json():[]).then((d)=>{document.getElementById("l").innerHTML="<p>No ${name.toLowerCase()} yet</p>"});fetch("/api/beacon")</script>`;
-  const answer = (path, status) => (request, response) => { if (!request.url.startsWith("/api")) return false; response.writeHead(request.url === path ? status : 200); response.end("[]"); return true; };
+  const answer = (path, status) => (request, response) => { if (!request.url.startsWith("/api")) return false; response.writeHead(request.url.split("?")[0] === path ? status : 200); response.end("[]"); return true; };
   const [everywhere, refused, beacon, slowed] = await Promise.all([said, ...[["/api/invoices", 500], ["/api/beacon", 403], ["/api/invoices", 429]].map(([path, status]) => scanSite(site(load), { serve: answer(path, status) }))]);
+  // One address can serve every list, so it can fail on every page and still be about the list.
+  const [shared, metrics] = await Promise.all([
+    scanSite(site((name) => load(name).replace(/\/api\/(\w+)"/, `/api/list?entity=$1"`)), { serve: answer("/api/list", 500) }),
+    scanSite(site((name) => load(name).replace("/api/beacon", "/api/metrics")), { serve: answer("/api/metrics", 500) }),
+  ]);
+  assert.deepEqual(buckets(shared), ["unknown", "unknown", "unknown", "unknown"], "a failed load shared by all lists");
+  assert.deepEqual(buckets(metrics), ["unknown", "unknown", "unknown", "unknown"], "figures are not a usage counter");
   assert.deepEqual(buckets(everywhere), ["unknown", "unknown", "unknown", "unknown"], "the same error on every page is still an error");
   assert.deepEqual(buckets(refused), ["unknown", "idle", "idle", "idle"], "the page hides that its own request was refused");
-  assert.deepEqual(buckets(beacon), ["idle", "idle", "idle", "idle"], "one that fails everywhere is not about the list");
+  assert.deepEqual(buckets(beacon), ["idle", "idle", "idle", "idle"], "a usage counter that fails everywhere is not about the list");
   assert.equal(slowed.scan.status, "too-fast");
 });
 

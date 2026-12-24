@@ -546,11 +546,13 @@ export async function extractPage(options = {}) {
   const content = holds;
   const codes = (list) => [...new Set(list.map(code))].slice(0, 80);
   // An app can hide that its own data request was refused behind an empty list. One
-  // that fails on every page, such as a usage counter, is dropped with the frame.
+  // address can serve every list, so failing on every page excuses nothing. Only a
+  // usage counter, known by its name, is dropped when it fails across the app.
+  const COUNTER = /(^|\/)(beacons?|telemetry|heartbeat|ping|keep-?alive|rum|pixel|sentry|csp-reports?)\/?$/i;
   const site = location.hostname.split(".").slice(-2).join(".");
   const refused = performance.getEntriesByType("resource").filter((entry) => /^(fetch|xmlhttprequest)$/.test(entry.initiatorType) && entry.responseStatus >= 400 && entry.responseStatus !== 404)
     .flatMap((entry) => { try { const u = new URL(entry.name); return u.hostname.endsWith(site) ? [{ path: u.pathname.replace(/\d+/g, "0"), status: entry.responseStatus }] : []; } catch { return []; } });
-  const failures = refused.map(({ path }) => (/graphql|rpc|quer(y|ies)|batch|\/api\/?$/i.test(path) ? `${path} ${location.pathname}` : path));
+  const background = refused.map(({ path }) => path).filter((path) => COUNTER.test(path));
 
   // ---- sign-in pages, refusals, and pages outside the plan
   const NOT_APP = /privacy|terms|legal|cookie|help|support|contact|status|language|forgot|reset|password|register|create|(sign|log) ?(up|in|on)/i;
@@ -595,7 +597,7 @@ export async function extractPage(options = {}) {
     actions: [...new Set(actions)].slice(0, 30),
     fields: all("input:not([type=hidden]):not([type=checkbox]):not([type=radio]),select,textarea").filter((el) => closest(el, "form,main,[role=main]") && !closest(el, NAV) && visible(el)).length,
     switches: all("input[type=checkbox],[role=switch]").filter((el) => !closest(el, ROW) && visible(el)).length,
-    tables, content, empty, ever, failed, failures: codes(failures), slowed: refused.some(({ status }) => status === 429), filtered, seats: seats.slice(0, 5),
+    tables, content, empty, ever, failed: failed || refused.length > background.length, background: codes(background), slowed: refused.some(({ status }) => status === 429), filtered, seats: seats.slice(0, 5),
     blocks: codes(blocks), controls: codes(loose.map((text) => text.replace(/\d[\d,.]*/g, "0"))), lock: lock && code(lock),
   };
 }
@@ -613,7 +615,7 @@ export function mergeFrames(frames, belongs = () => true) {
     title: top.title || inner.find((frame) => frame.title)?.title || "",
     denied: pages.some((p) => p.denied), locked: pages.some((p) => p.locked), captcha: pages.some((p) => p.captcha),
     content: pages.some((p) => p.content), empty: !pages.some((p) => p.content) && pages.some((p) => p.empty), settled: pages.every((p) => p.settled),
-    ever: pages.some((p) => p.ever), failed: pages.some((p) => p.failed), slowed: pages.some((p) => p.slowed), failures: flat("failures"),
+    ever: pages.some((p) => p.ever), failed: pages.some((p) => p.failed), slowed: pages.some((p) => p.slowed), background: flat("background"),
     filtered: pages.map((p) => p.filtered).find(Boolean) || null,
     links: flat("links"), unopened: flat("unopened"), partGroups: flat("partGroups"), blocks: flat("blocks"), controls: flat("controls"), lock: pages.map((p) => p.lock).find(Boolean) || null, actions: flat("actions"), tables: flat("tables"), seats: flat("seats"),
     rowLinks: pages.reduce((n, p) => n + p.rowLinks, 0),
