@@ -45,10 +45,13 @@ function table(rows, { question, interactive, often }) {
 
 function jobCard(job) {
   const state = job.ready ? `<span class="mark used">✓ Checked</span>` : `<span class="mark unknown">○ ${[
-    job.unanswered ? `${plural(job.unanswered, "answer")} needed below` : "", job.check.length ? `${plural(job.check.length, "feature")} not yet known` : ""].filter(Boolean).join(", ")}</span>`;
+    job.unanswered ? `${plural(job.unanswered, "answer")} needed below` : "", job.needed.length ? `${plural(job.needed.length, "idle feature")} to settle` : "", job.check.length ? `${plural(job.check.length, "feature")} not yet known` : ""].filter(Boolean).join(", ")}</span>`;
   return `<div class="job"><h3>${esc(job.name)}</h3><p>${esc(job.recommendation)}</p>
-    <ol class="steps">${job.steps.map((s) => `<li>${esc(s.name)}<small>${TARGETS[s.target]}</small></li>`).join("")}</ol>
-    ${job.leaveOut.length ? `<p class="sub">Leave out, because it is idle: ${esc(job.leaveOut.join(", "))}.</p>` : ""}
+    ${job.steps.length ? `<ol class="steps">${job.steps.map((s) => `<li>${esc(s.name)}<small>${TARGETS[s.target]}</small></li>`).join("")}</ol>` : ""}
+    ${job.needed.length ? `<p class="sub">Idle, but you said that work needs it: ${esc(job.needed.map((n) => n.name).join(", "))}. Ask how that work is done now.</p>` : ""}
+    ${job.open.length ? `<p class="sub">Idle, and not answered yet: ${esc(job.open.join(", "))}.</p>` : ""}
+    ${job.leaveOut.length ? `<p class="sub">Leave out, because it is idle and you said that nobody needs it: ${esc(job.leaveOut.join(", "))}.</p>` : ""}
+    ${job.unneeded.length ? `<p class="sub">Used, but you said that nobody needs it, so it is not in the steps: ${esc(job.unneeded.join(", "))}. Tell the people who use it.</p>` : ""}
     ${job.check.length ? `<p class="sub">Check first: ${esc(job.check.join(", "))}.</p>` : ""}<p>${state}</p></div>`;
 }
 
@@ -109,7 +112,7 @@ export function renderReport({ audit, scan, usage = null, plan = null, offer = n
     <p class="sub">Scanned ${day(scan.startedAt)}, ${plural(scan.opened, "page")} opened${usage ? `. ${plural(usage.people, "person", "people")} counted, ${day(usage.from)} to ${day(usage.to)}` : ""}.</p>${stopped}</header>
   <div class="tiles">${tile("used", counts.used, "Used", "evidence of real use")}${tile("idle", counts.idle, "Idle", "no use seen, or quiet for a year")}${tile("unknown", counts.unknown, "Not yet known", "no proof either way")}${tile("jobs", audit.jobs.length, audit.jobs.length === 1 ? "Whole job" : "Whole jobs", "to replace end to end")}</div>
   ${save.length ? `<section><h2>Could stop paying for</h2><ul>${save.join("")}</ul><p class="sub">Check your contract for notice periods first.</p></section>` : ""}
-  ${audit.jobs.length ? `<section><h2>What should replace it</h2><p class="sub">Each card is one whole job, start to finish. Only used features are rebuilt.</p>${audit.jobs.map(jobCard).join("")}</section>` : ""}
+  ${audit.jobs.length ? `<section><h2>What should replace it</h2><p class="sub">Each card is one whole job, start to finish. Only what is used, or what you say work needs, is replaced.</p>${audit.jobs.map(jobCard).join("")}</section>` : ""}
   ${planCard(plan)}
   ${by("used").length ? `<section><h2><span class="mark used">✓</span> Used</h2><p class="sub">Say whether work would stop without each one. That decides what the replacement must do.</p>${table(by("used"), { question: "Would work stop?", interactive, often: true })}</section>` : ""}
   ${by("idle").length ? `<section><h2><span class="mark idle">–</span> Idle</h2><p class="sub">The scan saw no use at all, or nothing new for 13 months. Ask someone who would know, then answer here.</p>${table(by("idle"), { question: "Would work stop?", interactive })}</section>` : ""}

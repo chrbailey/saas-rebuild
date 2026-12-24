@@ -165,7 +165,7 @@ function recordedFor(page, usage, claimed, own) {
   return {
     opens: parts.reduce((n, p) => n + p.opens, 0),
     presses: Object.values(actions).reduce((a, b) => a + b, 0),
-    people: Math.max(...parts.map((p) => p.people)), days: Math.max(...parts.map((p) => p.days)),
+    people: new Set(parts.flatMap((p) => p.people)).size, days: new Set(parts.flatMap((p) => p.days)).size,
     actions: Object.entries(actions).filter(([name]) => name !== "Other button").sort((a, b) => b[1] - a[1]).slice(0, 8),
   };
 }

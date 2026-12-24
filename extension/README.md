@@ -104,6 +104,11 @@ finished, every screen in it is idle, and you have answered that work would be
 fine without each one. A part is not listed when it has a link the scan left
 closed or could not follow, a name you have not checked, or a used page inside it.
 
+A replacement leaves a feature out only when you say that work is fine without
+it. An idle feature that you say work needs stays on its job as something to
+settle, because the scan and your answer do not agree. A job counts as checked
+only when nothing like that is left.
+
 ## Go further
 
 The audit file loads into the full toolkit, which works out every verdict again

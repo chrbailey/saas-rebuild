@@ -20,6 +20,24 @@ test("only names, results, and counts are sent", () => {
   assert.equal(request.messages[0].content, input);
 });
 
+test("the report and the text for Claude never drop a feature that work needs", () => {
+  const said = (quotes) => {
+    const result = buildAudit({ scan, answers: { "/invoices": "stops", "/orders": "stops", ...(quotes && { "/quotes": quotes }) }, now: NOW });
+    const input = JSON.parse(planInput({ audit: result, scan, usage: null }));
+    return { html: renderReport({ audit: result, scan }), job: input.jobs[0], input };
+  };
+  const needed = said("stops");
+  assert.deepEqual(needed.job.idle, [{ feature: "Quotes", owner_says: "work stops without it" }]);
+  assert.deepEqual(needed.job.leave_out, []);
+  assert.doesNotMatch(needed.html, /Leave out/);
+  assert.match(needed.html, /Idle, but you said that work needs it: Quotes/);
+  assert.deepEqual(said().job.idle, [{ feature: "Quotes", owner_says: "not answered" }]);
+  assert.doesNotMatch(said().html, /Leave out/);
+  const fine = said("fine");
+  assert.deepEqual([fine.job.idle, fine.job.leave_out], [[], ["Quotes"]]);
+  assert.match(fine.html, /Leave out, because it is idle and you said that nobody needs it: Quotes/);
+});
+
 test("a good answer becomes a plan, and the key goes only to Anthropic", async () => {
   const calls = [];
   const got = await draftPlan({ key: "k", input: "{}", fetcher: async (url, init) => { calls.push([url, init]); return new Response(JSON.stringify(message(JSON.stringify(plan)))); } });

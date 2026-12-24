@@ -68,7 +68,14 @@ function recommend(steps) {
   return parts.join(" ");
 }
 
-/** Used features as jobs, start to finish, with what still blocks each one. */
+const NEEDED = ["stops", "slows"];
+const names = (rows) => rows.map((r) => r.name);
+
+/**
+ * Whole jobs, start to finish, with what still blocks each one. Only a person's
+ * "fine without it" leaves a feature out. An idle one that work needs has to be
+ * settled first, because the scan and the person do not agree.
+ */
 export function buildJobs(rows) {
   const jobs = new Map();
   for (const row of rows) {
@@ -81,16 +88,20 @@ export function buildJobs(rows) {
     const at = job.flow.findIndex((stage) => new RegExp(`(${stage})`, "i").test(row.name));
     return at < 0 ? job.flow.length : at;
   };
-  return [...jobs.values()].filter((job) => job.used.length).map((job) => {
-    const steps = job.used.map((row) => ({ key: row.key, name: row.name, usage: row.feature.usage, target: targetFor(row), answer: row.answer, at: place(job, row) }))
+  return [...jobs.values()].map((job) => {
+    const steps = job.used.filter((row) => row.answer !== "fine").map((row) => ({ key: row.key, name: row.name, usage: row.feature.usage, target: targetFor(row), answer: row.answer, at: place(job, row) }))
       .sort((a, b) => a.at - b.at).map(({ at, ...step }) => step);
-    const unanswered = steps.filter((s) => !s.answer).length;
+    const needed = job.idle.filter((row) => NEEDED.includes(row.answer)).map(({ name, answer }) => ({ name, answer }));
+    const open = job.idle.filter((row) => !row.answer);
+    const unanswered = steps.filter((s) => !s.answer).length + open.length;
     return {
-      id: job.id, name: job.name, steps, recommendation: recommend(steps),
-      leaveOut: job.idle.map((r) => r.name), check: job.unknown.map((r) => r.name),
-      unanswered, ready: unanswered === 0 && job.unknown.length === 0,
+      id: job.id, name: job.name, steps,
+      recommendation: steps.length ? recommend(steps) : "The scan saw no use of this job, but you said that work needs it. Find out how it is done now before you plan its replacement.",
+      leaveOut: names(job.idle.filter((row) => row.answer === "fine")), unneeded: names(job.used.filter((row) => row.answer === "fine")),
+      needed, open: names(open), check: names(job.unknown),
+      unanswered, ready: unanswered + needed.length + job.unknown.length === 0,
     };
-  }).sort((a, b) => (a.id === "other-work") - (b.id === "other-work") || b.steps.length - a.steps.length);
+  }).filter((job) => job.steps.length || job.needed.length).sort((a, b) => (a.id === "other-work") - (b.id === "other-work") || b.steps.length - a.steps.length);
 }
 
 // Links in a menu that were left closed on purpose may still be features in use.

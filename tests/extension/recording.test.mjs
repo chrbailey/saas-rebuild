@@ -73,7 +73,7 @@ test("a newer file from the same person replaces the older one", () => {
   const merged = mergeUsage([file("aaaaaaaa", 2, "2026-12-05"), file("aaaaaaaa", 5, "2026-12-14"), file("bbbbbbbb", 1, "2026-12-21")]);
   assert.equal(merged.people, 2);
   assert.equal(merged.windowDays, 21);
-  assert.deepEqual(merged.screens["/orders"], { opens: 6, people: 2, days: 2, actions: { Save: 6 } });
+  assert.deepEqual(merged.screens["/orders"], { opens: 6, people: ["aaaaaaaa", "bbbbbbbb"], days: ["2026-12-01", "2026-12-02"], actions: { Save: 6 } });
   assert.equal(mergeUsage([]), null);
 });
 

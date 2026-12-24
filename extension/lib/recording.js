@@ -124,13 +124,13 @@ export function mergeUsage(files) {
   const screens = {};
   for (const file of people) {
     for (const [key, value] of Object.entries(file.screens)) {
-      const screen = (screens[key] ||= { opens: 0, people: 0, days: new Set(), actions: {} });
+      // Who and when, not how many: one screen can have several addresses, and nobody counts twice.
+      const screen = (screens[key] ||= { opens: 0, people: [], days: [], actions: {} });
       screen.opens += value.opens;
-      screen.people += 1;
-      value.days.forEach((d) => screen.days.add(d));
+      screen.people.push(file.code);
+      screen.days = [...new Set([...screen.days, ...value.days])].sort();
       for (const [name, n] of Object.entries(value.actions)) screen.actions[name] = (screen.actions[name] || 0) + n;
     }
   }
-  for (const screen of Object.values(screens)) screen.days = screen.days.size;
   return { people: people.length, roles: [...new Set(people.map((f) => f.role))].sort(), from, to, windowDays: Math.round((Date.parse(to) - Date.parse(from)) / DAY) + 1, screens };
 }

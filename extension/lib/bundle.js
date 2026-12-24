@@ -22,8 +22,8 @@ export function makeBundle({ scan, usage, audit, now = new Date().toISOString() 
     counted_people: usage ? { people: usage.people, from: usage.from, to: usage.to } : null,
     feature_inventory: audit.rows.map((row) => row.feature),
     interviews: audit.interviews,
-    jobs: audit.jobs.map(({ id, name, steps, recommendation, leaveOut, check, ready }) => ({
-      id, name, recommendation, ready, leave_out: leaveOut, still_to_check: check,
+    jobs: audit.jobs.map(({ id, name, steps, recommendation, leaveOut, unneeded, needed, open, check, ready }) => ({
+      id, name, recommendation, ready, leave_out: leaveOut, used_but_not_needed: unneeded, idle_but_needed: needed.map((n) => n.name), idle_not_answered: open, still_to_check: check,
       steps: steps.map((s) => ({ name: s.name, usage: s.usage, target: s.target })),
     })),
     could_cancel: audit.cancel, sign_ins: audit.people, logs_found: audit.logs,

@@ -116,6 +116,28 @@ test("used features become whole jobs with one target each", () => {
   assert.ok(audit.jobs.find((j) => j.id === "hire-to-pay"));
 });
 
+test("the answers decide what a job leaves out, and what it still has to settle", () => {
+  const recent = () => list(500, 25, dates("2026-12-22", "2026-11-30", 18));
+  const pages = [page("Invoices", "/invoices", { tables: [recent()] }), page("Payments", "/payments", { tables: [recent()] }), page("Quotes", "/quotes", { tables: [list(0, 0)], empty: true })];
+  const job = (quotes, payments = "stops") => buildAudit({ scan: scanOf(pages), answers: { "/invoices": "stops", ...(payments && { "/payments": payments }), ...(quotes && { "/quotes": quotes }) }, now: NOW }).jobs[0];
+  const short = (j) => ({ steps: j.steps.map((s) => s.name), leaveOut: j.leaveOut, unneeded: j.unneeded, needed: j.needed.map((n) => n.name), unanswered: j.unanswered, ready: j.ready });
+  const both = { steps: ["Invoices", "Payments"], leaveOut: [], unneeded: [], needed: [], unanswered: 0, ready: false };
+  assert.deepEqual(short(job("fine")), { ...both, leaveOut: ["Quotes"], ready: true });
+  for (const answer of ["stops", "slows"]) assert.deepEqual(short(job(answer)), { ...both, needed: ["Quotes"] }, answer);
+  assert.deepEqual(short(job()), { ...both, unanswered: 1 }, "idle is not a reason to leave it out before someone says so");
+  assert.deepEqual(short(job("fine", "fine")), { ...both, steps: ["Invoices"], leaveOut: ["Quotes"], unneeded: ["Payments"], ready: true }, "used, but nobody needs it");
+  assert.doesNotMatch(job("fine", "fine").recommendation, /payments/i);
+});
+
+test("an idle job that work needs is kept, and one that nobody needs is not", () => {
+  const jobs = (answer) => buildAudit({ scan: scanOf([page("Payroll", "/payroll", { tables: [list(0, 0)], empty: true })]), answers: answer ? { "/payroll": answer } : {}, now: NOW }).jobs;
+  assert.deepEqual(jobs("fine"), []);
+  assert.deepEqual(jobs(), []);
+  const [job] = jobs("stops");
+  assert.deepEqual([job.id, job.steps, job.needed.map((n) => n.name), job.ready], ["hire-to-pay", [], ["Payroll"], false]);
+  assert.match(job.recommendation, /no use/i);
+});
+
 test("what could be cancelled is only what is idle with nothing left to check", () => {
   const quiet = (name, key, group) => page(name, key, { group, tables: [list(0, 0)], empty: true });
   const audit = buildAudit({ scan: scanOf([
@@ -188,6 +210,18 @@ test("every address staff used below one screen counts for that screen, once", (
   assert.deepEqual(rows([page("Settings", "/settings"), page("Tags", "/settings?tab=tags")], used("/settings?tab=tags")).map((r) => r[3]), [undefined, 1], "two set-up screens stay two");
   for (const status of ["denied", "error", "unread"]) assert.deepEqual(rows([page("Payroll", "/payroll", { status })], used("/payroll")), [["/payroll", "Payroll", "used", 1]], status);
   assert.deepEqual(rows([], used("/payroll"), { queue: [{ key: "/payroll", label: "Payroll", group: "", area: "nav" }], status: "running" }), [["/payroll", "Payroll", "used", 1]]);
+});
+
+test("people and days are counted once, across every address of a screen", () => {
+  const on = (...dates) => ({ opens: dates.length, days: dates, actions: {} });
+  const row = (...files) => buildAudit({ scan: scanOf([page("Orders", "/orders")]), usage: mergeUsage(files), now: NOW }).rows[0];
+  const two = row(usageFile("aaaaaaaa", { "/orders": on("2026-12-01") }), usageFile("bbbbbbbb", { "/orders/:id": on("2026-12-02") }));
+  assert.match(two.because, /^Used by 2 of 2 people on 2 days/);
+  assert.match(two.feature.evidence.find((e) => e.plane === "telemetry").claim, /on 2 days by 2 of 2 people/);
+  const same = row(usageFile("aaaaaaaa", { "/orders": on("2026-12-01"), "/orders/:id": on("2026-12-01") }), usageFile("bbbbbbbb", {}));
+  assert.match(same.because, /^Used by 1 of 2 people on 1 day/, "never added up twice");
+  const split = row(usageFile("aaaaaaaa", { "/orders": on(...days(12).slice(0, 6)), "/orders/:id": on(...days(12).slice(6)) }));
+  assert.equal(split.feature.usage, "daily", "twelve days in three weeks, six on each address");
 });
 
 test("a screen that asks the admin to upgrade is in use when staff use it", () => {
