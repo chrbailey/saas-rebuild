@@ -49,7 +49,7 @@ test("staff agree, use the app, and send a file that holds counts only", async (
   await work.click("text=Save");
   await panel.waitForFunction(async () => (await chrome.storage.local.get("log")).log.screens["/invoices/:id"]?.actions.Save === 1);
 
-  await panel.click('[data-do="toggle"]');
+  await panel.click('[data-do="pause-count"]');
   await panel.waitForSelector("text=Counting is paused");
   await work.goto(app.url + "/quotes");
   await work.waitForSelector("saas-usage-count", { state: "attached" });
@@ -118,6 +118,78 @@ test("the screens a scan opens are nobody's use", async () => {
   assert.deepEqual(Object.keys((await stored(again, "log")).screens), ["/reports"], "only the screen that the person opened");
   await again.close();
   await work.close();
+});
+
+/** The words on the page's badge. It sits in a closed root, so only the browser's own tools can read them. */
+async function badge(page) {
+  const cdp = await page.context().newCDPSession(page);
+  const { root } = await cdp.send("DOM.getDocument", { depth: -1, pierce: true });
+  await cdp.detach();
+  const words = [];
+  const walk = (node, inside) => {
+    const here = inside || node.localName === "saas-usage-count";
+    if (here && node.nodeType === 3) words.push(node.nodeValue);
+    for (const child of [...(node.children || []), ...(node.shadowRoots || [])]) walk(child, here);
+  };
+  walk(root, false);
+  return words.join(" / ");
+}
+async function shows(page, text) {
+  let now;
+  for (let i = 0; i < 40; i += 1) {
+    now = await badge(page);
+    if (now === text) return;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.equal(now, text);
+}
+async function pressBadge(page) {
+  const box = await page.locator("saas-usage-count").evaluate((el) => { const r = el.getBoundingClientRect(); return { x: r.right - 30, y: r.top + r.height / 2 }; });
+  await page.mouse.click(box.x, box.y);
+}
+
+test("every open page shows the real state, and its button does what it says", async () => {
+  const ON = "Counting screens and buttons / Pause";
+  const PAUSED = "Counting is paused / Resume";
+  const panel = await run.openPanel();
+  await panel.evaluate(() => chrome.storage.local.clear());
+  await panel.reload();
+  await choose(panel, '[data-do="open-setup"]', [JSON.stringify(makeSetup({ scan: savedScan(), days: 21 }))]);
+  const [one, two] = [await run.context.newPage(), await run.context.newPage()];
+  await one.goto(app.url + "/reports");
+  await two.goto(app.url + "/invoices");
+  await panel.click('[data-do="agree"]');
+  for (const page of [one, two]) await shows(page, ON);
+
+  await panel.click('[data-do="pause-count"]');
+  for (const page of [one, two]) await shows(page, PAUSED);
+  await one.goto(app.url + "/quotes");
+  await shows(one, PAUSED);
+  const opens = async () => Object.fromEntries(Object.entries((await stored(panel, "log")).screens).map(([key, value]) => [key, value.opens]));
+  assert.deepEqual(await opens(), { "/reports": 1, "/invoices": 1 });
+  await pressBadge(two);
+  for (const page of [one, two]) await shows(page, ON);
+  await panel.waitForFunction(async () => (await chrome.storage.local.get("log")).log.screens["/quotes"]);
+  assert.deepEqual(await opens(), { "/reports": 1, "/invoices": 1, "/quotes": 1 }, "the screen in view counts from here on, and none counts twice");
+
+  // A page that missed the news still says "Pause", and pressing that must never start the count.
+  await panel.evaluate(async () => { const { log } = await chrome.storage.local.get("log"); await chrome.storage.local.set({ log: { ...log, paused: true } }); });
+  assert.equal(await badge(two), ON);
+  await pressBadge(two);
+  await shows(two, PAUSED);
+  assert.equal((await stored(panel, "log")).paused, true);
+
+  await panel.click('[data-do="stop-count"]');
+  for (const page of [one, two]) await shows(page, "");
+  // The same open pages take part in a second count.
+  await panel.click('[data-do="forget-count"]');
+  await panel.click('[data-do="forget-count"]');
+  await choose(panel, '[data-do="open-setup"]', [JSON.stringify(makeSetup({ scan: savedScan(), days: 21 }))]);
+  await panel.click('[data-do="agree"]');
+  for (const page of [one, two]) await shows(page, ON);
+  await panel.waitForFunction(async () => Object.keys((await chrome.storage.local.get("log")).log?.screens || {}).length === 2);
+  assert.deepEqual(await opens(), { "/invoices": 1, "/quotes": 1 });
+  for (const page of [one, two, panel]) await page.close();
 });
 
 test("no page of the extension reported an error", () => assert.deepEqual(run.errors, []));

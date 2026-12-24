@@ -144,28 +144,44 @@ test("a setup file and a count hold no name from an address", () => {
   assert.equal(readUsageFile(JSON.stringify(makeUsageFile(log, NOW)), odd).screens[Object.keys(odd.pages)[0]].opens, 1);
 });
 
-test("a tab left open for days counts once on each day it is used", () => {
+test("a tab left open for days counts once on each day it is used", async () => {
   const sent = [];
   const listeners = {};
   let now = Date.parse("2026-12-01T10:00:00");
+  let state = "on";
+  let hear;
+  const part = () => ({ attachShadow: part, append() {}, addEventListener() {}, remove() {}, isConnected: true });
   class Element { matches(what) { return what.startsWith("button"); } getAttribute() { return ""; } innerText = "Save"; }
   const window = {};
   window.top = window;
   const listen = (type, run) => { (listeners[type] ||= []).push(run); };
   vm.runInNewContext(readFileSync(new URL("../../extension/content/recorder.js", import.meta.url), "utf8"), {
     window, Element, location: { href: "https://app.example.com/dashboards" }, setTimeout,
-    document: { visibilityState: "visible", readyState: "complete", addEventListener: listen }, addEventListener: listen,
+    document: { visibilityState: "visible", readyState: "complete", addEventListener: listen, createElement: part }, addEventListener: listen, CSSStyleSheet: class { replaceSync() {} },
     Date: class extends Date { constructor() { super(now); } },
-    chrome: { runtime: { sendMessage: async (message) => { sent.push(message.kind || message.type); return "off"; }, onMessage: { addListener() {} } }, storage: { onChanged: { addListener() {} } } },
+    chrome: { runtime: { sendMessage: async (message) => { sent.push(message.kind || message.type); return state; }, onMessage: { addListener(run) { hear = run; } } }, storage: { onChanged: { addListener() {} } } },
   });
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
   const seen = (type) => { sent.length = 0; for (const run of listeners[type]) run({ isTrusted: true, composedPath: () => [new Element()] }); return [...sent]; };
   seen("visibilitychange");
-  assert.deepEqual(seen("visibilitychange"), [], "the same day counts once");
+  await settle();
+  assert.deepEqual(seen("visibilitychange"), ["state"], "the same day counts once, and the badge is brought up to date");
   now += 864e5;
   assert.deepEqual(seen("visibilitychange"), ["open"]);
   now += 864e5;
   assert.deepEqual(seen("click"), ["open", "press"], "a tab that stayed in view all night");
   assert.deepEqual(seen("click"), ["press"]);
+  await settle();
+  now += 864e5;
+  state = "paused";
+  seen("visibilitychange");
+  await settle();
+  state = "on";
+  sent.length = 0;
+  hear({ type: "counting", state });
+  assert.deepEqual(sent, ["open"], "a screen opened during a pause counts when counting goes on");
+  hear({ type: "counting", state });
+  assert.deepEqual(sent, ["open"]);
 });
 
 test("records opened by staff count for their list, also where its address is kept as a code", () => {

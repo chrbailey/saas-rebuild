@@ -1,8 +1,11 @@
 // Signing out in the middle, going on, and adding a page by hand.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { finished, opened, start, startScan, stored } from "./browser.mjs";
+import { choose, finished, opened, start, startScan, stored } from "./browser.mjs";
+import { makeSetup } from "../../extension/lib/recording.js";
+import { scopeFor } from "../../extension/lib/routes.js";
 import { TRUTH } from "./fixture-app.mjs";
+import { scanOf } from "./helpers.mjs";
 
 const names = (scan) => [...new Set(Object.values(scan.pages).filter((p) => !p.key.includes("?")).map((p) => p.name))].sort();
 const everything = [...Object.keys(TRUTH), "Unnamed screen"].sort();
@@ -16,7 +19,28 @@ const inBrowser = (name, body) => test(name, async () => {
   } finally { await run.stop(); }
 });
 
-describe("stopping and going on", { concurrency: 2 }, () => {
+describe("stopping and going on", { concurrency: 3 }, () => {
+inBrowser("the scan's Pause button pauses the scan, and not this person's own count", async (run, app) => {
+  const panel = await run.openPanel();
+  const key = `scan:${app.host}`;
+  await choose(panel, '[data-do="open-setup"]', [JSON.stringify(makeSetup({ scan: { ...scanOf([]), scope: scopeFor(app.url, null) }, days: 21 }))]);
+  await panel.click('[data-do="agree"]');
+  await panel.waitForSelector('[data-do="save-count"]');
+  await startScan(panel);
+  await opened(panel, 3);
+  await panel.click('[data-do="pause"]');
+  await finished(panel);
+  const scan = await stored(panel, key);
+  assert.equal(scan.status, "paused");
+  assert.ok(scan.queue.length > 0, "there was more to open");
+  assert.equal(await run.rules(), 0, "nothing is blocked while the scan is paused");
+  assert.equal((await stored(panel, "log")).paused, false);
+  await panel.click('[data-do="pause-count"]');
+  await panel.waitForSelector("text=Counting is paused");
+  assert.equal((await stored(panel, key)).status, "paused");
+  await panel.close();
+});
+
 inBrowser("a scan stopped by a sign-out goes on after signing in", async (run, app) => {
   const panel = await run.openPanel();
   const key = `scan:${app.host}`;

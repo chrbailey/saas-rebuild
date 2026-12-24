@@ -10,18 +10,29 @@
   let lastSeen = "";
 
   async function send(message) {
-    try { show(await chrome.runtime.sendMessage(message)); } catch { show("off"); }
+    let state = "off";
+    try { state = await chrome.runtime.sendMessage(message); show(state); } catch { show("off"); }
+    return state;
   }
 
   function opened() {
-    if (!top || document.visibilityState !== "visible") return;
+    if (!top || document.visibilityState !== "visible") return false;
     const url = location.href;
     // A tab left open counts once more on each new day it is looked at.
     const seen = `${new Date().toDateString()} ${url}`;
-    if (seen === lastSeen) return;
+    if (seen === lastSeen) return false;
     lastSeen = seen;
-    send({ type: "use", kind: "open", url });
+    // Opened while counting is paused: not counted, so it can still count after that.
+    send({ type: "use", kind: "open", url }).then((state) => { if (state !== "on" && lastSeen === seen) lastSeen = ""; });
+    return true;
   }
+
+  // Counting was started, paused, resumed, or stopped, here or elsewhere.
+  chrome.runtime.onMessage.addListener((message) => {
+    if (message?.type !== "counting") return;
+    show(message.state);
+    if (message.state === "on") opened(); else if (message.state === "off") lastSeen = "";
+  });
 
   document.addEventListener("click", (event) => {
     if (!event.isTrusted) return;
@@ -37,7 +48,8 @@
   }, true);
 
   globalThis.navigation?.addEventListener("currententrychange", () => setTimeout(opened, 0));
-  document.addEventListener("visibilitychange", opened);
+  // A page that Chrome had put aside may have missed a change, so it asks.
+  document.addEventListener("visibilitychange", () => { if (!opened() && top && document.visibilityState === "visible") send({ type: "state" }); });
 
   function show(state) {
     if (!top) return;
@@ -56,8 +68,11 @@
       const button = document.createElement("button");
       box.append(document.createElement("i"), text, button);
       root.append(box);
-      button.addEventListener("click", () => send({ type: "toggle" }));
+      let action = "pause";
+      // It asks for what the button says, so an old badge cannot do the opposite.
+      button.addEventListener("click", () => send({ type: action }));
       badge.update = (paused) => {
+        action = paused ? "resume" : "pause";
         box.className = paused ? "paused" : "";
         text.textContent = paused ? "Counting is paused" : "Counting screens and buttons";
         button.textContent = paused ? "Resume" : "Pause";

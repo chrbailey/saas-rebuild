@@ -1,6 +1,6 @@
 // Two jobs: open the panel for the tab that was clicked, and keep the staff counts.
 import { addEvent, localDay, turn } from "./lib/recording.js";
-import { attach, detach, stateOf } from "./counting.js";
+import { attach, detach, stateOf, tell } from "./counting.js";
 import { LOG, read, remove, write } from "./store.js";
 import { clearRules } from "./scan-tab.js";
 
@@ -33,6 +33,7 @@ async function finish(log) {
   await detach();
   turn(log, false);
   await write(LOG, { ...log, ended: true });
+  await tell(log, "off");
 }
 
 async function handle(message, sender) {
@@ -40,13 +41,21 @@ async function handle(message, sender) {
   if (sender.tab && sender.tab.id === (await chrome.storage.session.get("scanTab")).scanTab) return "off";
   const log = await read(LOG);
   const ours = sender.url?.startsWith(chrome.runtime.getURL(""));
-  if (ours && message.type === "forget") { await detach(); await remove(LOG); return "off"; }
+  if (ours && message.type === "forget") {
+    await detach();
+    await remove(LOG);
+    if (log) await tell(log, "off");
+    return "off";
+  }
   if (stateOf(log) === "off") return "off";
   if (log.until < localDay() || (ours && message.type === "stop")) { await finish(log); return "off"; }
-  if (message.type === "toggle") {
-    log.paused = !log.paused;
-    turn(log, !log.paused);
+  if (message.type === "pause" || message.type === "resume") {
+    const paused = message.type === "pause";
+    if (paused === log.paused) return stateOf(log);
+    log.paused = paused;
+    turn(log, !paused);
     await write(LOG, log);
+    await tell(log, stateOf(log));
   } else if (message.type === "use") {
     // The page's words come this far and no further: addEvent keeps listed words only.
     // A button inside a frame belongs to the screen around it.

@@ -45,6 +45,15 @@ def test_no_code_is_built_from_text():
         assert not re.search(r"\beval\(|new Function|import\(", text), name
 
 
+def test_each_button_of_the_panel_has_one_action_of_its_own():
+    # Two actions with one name are valid JavaScript, and the second silently replaces the first.
+    source = SOURCES["panel.js"]
+    body = source[source.index("const actions = {"):]
+    actions = re.findall(r'^  (?:async )?"?([\w-]+)"?\(', body[:body.index("\n};\n")], re.M)
+    assert len(actions) == len(set(actions))
+    assert set(actions) == set(re.findall(r'(?:button|risky)\("([\w-]+)"', source))
+
+
 def test_offer_is_the_same_everywhere():
     assert (EXTENSION / "offer.json").read_bytes() == (ROOT / "skills/saas-rebuild/offer.json").read_bytes()
 

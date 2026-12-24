@@ -42,7 +42,8 @@ settle those, ask a few people to count their own use for some weeks:
 1. In the panel, save the setup file. Send it, with this extension, to the
    people you choose. Tell them what it is for.
 2. Each person opens the setup file, reads what is counted, and agrees. A badge
-   with a pause button shows on every page of that app while counting is on. The
+   with a pause button shows on every page of that app while counting is on. A
+   pause or a stop, here or in the panel, holds for every open page at once. The
    tab that a scan uses is never counted, and has no badge. Days on which
    counting was paused or stopped are left out when the report works out how
    often a screen is used.

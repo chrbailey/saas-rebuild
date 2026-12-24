@@ -85,9 +85,8 @@ function namesSection() {
     ${waiting.length > 40 ? `<p class="sub">${waiting.length - 40} more after these.</p>` : ""}<div class="row">${button("names", "Keep the ticked names")}</div></section>`;
 }
 
-async function resultScreen() {
+function resultScreen(files) {
   const [message, more] = STATUS[scan.status] || STATUS.running;
-  const files = await read(filesKey(scope.host), []);
   const usage = mergeUsage(files);
   const found = Object.keys(scan.pages).length;
   return `<h1>${esc(scope.host)}</h1>
@@ -120,19 +119,21 @@ function countingScreen(log) {
   const screens = Object.entries(log.screens);
   const title = { on: "Counting is on", paused: "Counting is paused", off: "Counting has ended" }[state];
   return `<section><h2>${title}</h2><p>${esc(log.scope.host)}, ${state === "off" ? `ended ${day(makeUsageFile(log).to)}` : `until ${day(log.until)}`}. ${plural(screens.length, "screen")} counted.</p>
-    <div class="row">${button("save-count", "Save my file", "main")}${state === "off" ? "" : button("toggle", state === "paused" ? "Resume" : "Pause") + button("stop-count", "Stop counting")}</div>
+    <div class="row">${button("save-count", "Save my file", "main")}${state === "off" ? "" : (state === "paused" ? button("resume-count", "Resume") : button("pause-count", "Pause")) + button("stop-count", "Stop counting")}</div>
     <p class="sub">Send the saved file to your admin.</p>
     <details><summary>See everything in the file</summary><pre>${esc(JSON.stringify(makeUsageFile(log), null, 1))}</pre></details>
     ${risky("forget-count", "Delete my counts", "Yes, stop counting and delete my counts")}</section>`;
 }
 
 async function draw() {
+  // All reading comes first: the scan can be deleted in another window at any await.
   const log = await read(LOG);
+  const files = scope ? await read(filesKey(scope.host), []) : [];
   let html = "";
   if (live) html = runningScreen();
   else if (setup) html = agreeScreen();
   else {
-    html = scan ? await resultScreen() : startScreen();
+    html = scan ? resultScreen(files) : startScreen();
     if (log) html += countingScreen(log);
     else if (!scan) html += `<section><h2>Did your admin send you a setup file?</h2><p>Open it here to see what would be counted.</p><div class="row">${button("open-setup", "Open setup file")}</div></section>`;
   }
@@ -285,7 +286,8 @@ const actions = {
     note = "Counting has started. Work as usual.";
   },
   decline() { setup = null; },
-  async toggle() { await count("toggle"); },
+  async "pause-count"() { await count("pause"); },
+  async "resume-count"() { await count("resume"); },
   async "stop-count"() { await count("stop"); },
   async "save-count"() {
     const log = await read(LOG);
