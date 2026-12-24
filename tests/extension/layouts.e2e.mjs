@@ -52,7 +52,7 @@ async function scanSite(pages, { answers = {}, runs = 1, start = "/home", usage 
   await page.close();
   server.closeAllConnections();
   server.close();
-  const audit = buildAudit({ scan, answers, usage, now: new Date(now).toISOString() });
+  const audit = buildAudit({ scan, answers, usage });
   return { scan, audit, asked, names, statuses, row: (name) => audit.rows.find((r) => r.name === name) };
 }
 

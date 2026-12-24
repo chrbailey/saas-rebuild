@@ -588,7 +588,7 @@ export async function extractPage(options = {}) {
     .filter((el) => !closest(el, NAV) && !closest(el, ROW) && visible(el)).map(label).filter(Boolean);
 
   return {
-    url: location.href,
+    url: location.href, at: new Date(now).toISOString(),
     top: window === window.top,
     status: performance.getEntriesByType("navigation")[0]?.responseStatus || 0,
     hidden: document.visibilityState === "hidden",

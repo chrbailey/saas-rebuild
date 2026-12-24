@@ -221,7 +221,7 @@ function pageFrom(scan, item, facts, key) {
     fields: facts.fields, switches: facts.switches, rowLinks: facts.rowLinks, empty: facts.empty, ever: Boolean(facts.ever), failed: Boolean(facts.failed), background: facts.background || [], content: Boolean(facts.content), seats: facts.seats,
     filtered: facts.filtered || (stillAsks(landed, scan.params) ? ASKS : null), rest: item.href ? restOf(cleanUrl({ href: item.href, route: true }), scan) : item.rest || null, landed,
     blocks: [...(facts.blocks || [])], controls: facts.controls || [], lock: facts.lock || null, via: item.via || null,
-    hidden: facts.hidden, settled: facts.settled,
+    readAt: facts.at || null, hidden: facts.hidden, settled: facts.settled,
     tables: facts.tables.map((t) => ({
       rows: t.rows, samples: t.samples, live: t.live || 0, freshest: t.freshest || null, total: t.total, more: Boolean(t.more), headers: t.headers.map(safeLabel).filter(Boolean),
       columns: t.columns.map((c) => ({ ...c, header: safeLabel(c.header) || "Date" })),

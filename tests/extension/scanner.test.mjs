@@ -363,6 +363,13 @@ const BILLS = ["/list?kind=bills", "Bills"];
 const ORDERS = ["/list?kind=orders", "Orders"];
 const SETTINGS = ["/settings", "Settings"];
 
+test("each page keeps the time at which it was read", async () => {
+  const { driver } = app({ "/home": facts("/home", { at: "2026-12-23T10:00:00.000Z", links: nav(["/orders", "Orders"]) }), "/orders": facts("/orders", { at: "2026-12-24T08:00:00.000Z" }) });
+  const scan = await runScan(start(), driver, quick);
+  addPage(scan, facts("/quotes", { at: "2027-01-05T08:00:00.000Z" }));
+  assert.deepEqual(Object.values(scan.pages).map((page) => page.readAt), ["2026-12-23T10:00:00.000Z", "2026-12-24T08:00:00.000Z", "2027-01-05T08:00:00.000Z"]);
+});
+
 test("a page read before its address was understood takes its real place, once", async () => {
   // Only the settings page shows both entries, so only then is it clear that "kind" tells screens apart.
   for (const first of [[BILLS, SETTINGS], [SETTINGS, BILLS]]) {

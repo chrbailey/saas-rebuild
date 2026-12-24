@@ -7,7 +7,7 @@ import { renderReport, standalone } from "../../extension/lib/report-view.js";
 import { NOW, dates, lastRun, list, page, scanOf } from "./helpers.mjs";
 
 const scan = scanOf([page("Invoices", "/invoices", { group: "Sales", tables: [list(1204, 25, dates("2026-12-22", "2026-11-30", 18))] }), page("<img src=x onerror=alert(1)> orders", "/orders"), page("Quotes", "/quotes", { tables: [list(0, 0)], empty: true })]);
-const audit = buildAudit({ scan, usage: null, answers: { "/invoices": "stops" }, now: NOW });
+const audit = buildAudit({ scan, usage: null, answers: { "/invoices": "stops" } });
 const plan = { summary: "s", phases: [{ title: "t", build: "b", replaces: ["Invoices"], finished_when: "f" }], risks: [], questions: [] };
 const reply = (body, status = 200) => async () => new Response(JSON.stringify(body), { status });
 const message = (text, stop_reason = "end_turn") => ({ stop_reason, content: [{ type: "thinking", thinking: "" }, { type: "text", text }] });
@@ -23,7 +23,7 @@ test("only names, results, and counts are sent", () => {
 
 test("the report and the text for Claude never drop a feature that work needs", () => {
   const said = (quotes) => {
-    const result = buildAudit({ scan, answers: { "/invoices": "stops", "/orders": "stops", ...(quotes && { "/quotes": quotes }) }, now: NOW });
+    const result = buildAudit({ scan, answers: { "/invoices": "stops", "/orders": "stops", ...(quotes && { "/quotes": quotes }) } });
     const input = JSON.parse(planInput({ audit: result, scan, usage: null }));
     return { html: renderReport({ audit: result, scan }), job: input.jobs[0], input };
   };
@@ -59,13 +59,19 @@ test("a refused, cut-short, or malformed answer is never shown as a plan", async
 
 test("the report says when counting was off for part of the time", () => {
   const file = (code, from, to) => ({ code, role: "Other", from, to, counted: [{ from, to }], screens: {} });
-  const html = (...files) => { const usage = mergeUsage(files); return renderReport({ audit: buildAudit({ scan, usage, now: NOW }), scan, usage }); };
+  const html = (...files) => { const usage = mergeUsage(files); return renderReport({ audit: buildAudit({ scan, usage }), scan, usage }); };
   assert.match(html(file("aaaaaaaa", "2026-12-01", "2026-12-07"), file("bbbbbbbb", "2026-12-15", "2026-12-21")), /from Dec 1, 2026 to Dec 21, 2026, with counting on for 14 days of that time\./);
   assert.match(html(file("aaaaaaaa", "2026-12-01", "2026-12-07")), /from Dec 1, 2026 to Dec 7, 2026\. Work done by others/);
 });
 
+test("the report says on which days the pages were read", () => {
+  const html = (...days) => { const read = scanOf(days.map((readAt, n) => page(`Screen ${n}`, `/screen-${n}`, { readAt }))); return renderReport({ audit: buildAudit({ scan: read }), scan: read }); };
+  assert.match(html("2026-12-23T10:00:00.000Z"), /Scanned Dec 2[234], 2026, 1 page/);
+  assert.match(html("2026-12-23T10:00:00.000Z", "2027-02-03T10:00:00.000Z"), /Scanned Dec 2[234], 2026 to Feb [234], 2027, 2 pages/);
+});
+
 test("a sign-in with no date is not offered as one to stop paying for", () => {
-  const html = (column) => { const users = scanOf([page("Users", "/settings/users", { tables: [list(3, 3, column)] })]); return renderReport({ audit: buildAudit({ scan: users, now: NOW }), scan: users }); };
+  const html = (column) => { const users = scanOf([page("Users", "/settings/users", { tables: [list(3, 3, column)] })]); return renderReport({ audit: buildAudit({ scan: users }), scan: users }); };
   const blank = html(lastRun(0, 0, null, { header: "Last login", undated: 3 }));
   assert.doesNotMatch(blank, /Could stop paying|to review|never signed in/);
   assert.match(blank, /shows no sign-in date that could be read for 3 users\. That does not mean “never”/);

@@ -1,6 +1,8 @@
 // The few things kept in this browser. Page scripts and content scripts cannot read them.
 export const read = async (key, fallback = null) => (await chrome.storage.local.get(key))[key] ?? fallback;
 export const write = (key, value) => chrome.storage.local.set({ [key]: value });
+/** Change a saved value, starting from its latest copy. Two windows take turns, so neither undoes the other. */
+export const update = (key, fallback, work) => navigator.locks.request(key, async () => write(key, work(await read(key, fallback))));
 export const remove = (...keys) => chrome.storage.local.remove(keys);
 
 export const scanKey = (host) => `scan:${host}`;
@@ -16,10 +18,10 @@ const namesKey = (host) => `names:${host}`;
 // `moves` lists pages whose key changed, so that an answer given earlier stays with its page.
 export async function saveScan(scan, names = {}, moves = []) {
   const { host } = scan.scope;
-  const answers = moves.length ? await read(answersKey(host), {}) : {};
-  const given = moves.filter(([from]) => from in answers);
-  for (const [from, to] of given) { answers[to] ??= answers[from]; delete answers[from]; }
-  if (given.length) await write(answersKey(host), answers);
+  if (moves.length) await update(answersKey(host), {}, (answers) => {
+    for (const [from, to] of moves) if (from in answers) { answers[to] ??= answers[from]; delete answers[from]; }
+    return answers;
+  });
   await chrome.storage.session.set({ [linksKey(host)]: Object.fromEntries(scan.queue.map((item) => [item.key || "", item.href])), [namesKey(host)]: names });
   await write(scanKey(host), { ...scan, queue: scan.queue.map((item) => ({ ...item, href: null })) });
 }

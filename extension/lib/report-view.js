@@ -91,6 +91,7 @@ function limits(audit, scan, usage) {
   if (away.length) out.push(`These open on another site or workspace, which the scan did not follow: ${away.slice(0, 12).join(", ")}${away.length > 12 ? ` and ${away.length - 12} more` : ""}.`);
   if (audit.counts.idle) out.push("“Idle” means that the scan looked at the whole list and saw no recent work. It cannot see why. Ask the people who would use a feature before you drop it.");
   if (audit.people?.undated) out.push(`The user list shows no sign-in date that could be read for ${plural(audit.people.undated, "user")}. That does not mean “never”, so ${audit.people.undated === 1 ? "that sign-in is" : "those sign-ins are"} not listed for review. Check ${audit.people.undated === 1 ? "it" : "them"} in the app.`);
+  out.push("Each page is judged by the day it was read, so opening this report later changes nothing in it. Scan again to see what has changed since.");
   if (!scan.since) out.push("Nobody confirmed that the company has used the app for over a year, so an empty list is “not yet known” and never “never used”.");
   out.push(usage ? `The counts cover ${plural(usage.people, "person", "people")} from ${day(usage.from)} to ${day(usage.to)}${usage.gaps ? `, with counting on for ${plural(usage.windowDays, "day")} of that time` : ""}. Work done by others, or at other times of year, is missing.` : "Nobody's daily use was counted. Lists and dates show what was done, not who does it or how.");
   out.push("The scan saw what the signed-in account can see. Work done through an API or another system does not show here.");
@@ -104,6 +105,7 @@ export function renderReport({ audit, scan, usage = null, plan = null, offer = n
   const tile = (kind, n, label, sub) => `<div class="tile ${kind}"><b>${n.toLocaleString("en-US")}</b>${label}<div class="sub">${sub}</div></div>`;
   const stopped = scan.status === "done" ? "" : `<p class="problem">${esc(STATUS[scan.status]?.[0] || "")} The numbers below cover the pages opened so far.</p>`;
   const people = audit.people;
+  const [from, to] = [scan.startedAt, Object.values(scan.pages).map((p) => p.readAt || "").sort().at(-1) || scan.finishedAt || scan.startedAt].map(day);
   const away = people ? [people.never && `${people.never} never signed in`, people.stale && `${people.stale} ${people.stale === 1 ? "has" : "have"} not signed in for 90 days`].filter(Boolean) : [];
   const save = [
     ...audit.cancel.map((c) => `<li><b>${esc(c.what)}</b>. ${esc(c.basis)}</li>`),
@@ -111,13 +113,13 @@ export function renderReport({ audit, scan, usage = null, plan = null, offer = n
     ...audit.confirm.map((group) => `<li><b>${esc(group)}, if you agree</b>. Every screen in it is idle. Answer for each one below, and it is listed here for good when nobody needs any of them.</li>`),
   ];
   return `<header><h1>${esc(scan.scope.label)}: what is used, and what could replace it</h1>
-    <p class="sub">Scanned ${day(scan.startedAt)}, ${plural(scan.opened, "page")} opened${usage ? `. ${plural(usage.people, "person", "people")} counted, ${day(usage.from)} to ${day(usage.to)}` : ""}.</p>${stopped}</header>
+    <p class="sub">Scanned ${from}${to === from ? "" : ` to ${to}`}, ${plural(scan.opened, "page")} opened${usage ? `. ${plural(usage.people, "person", "people")} counted, ${day(usage.from)} to ${day(usage.to)}` : ""}.</p>${stopped}</header>
   <div class="tiles">${tile("used", counts.used, "Used", "evidence of real use")}${tile("idle", counts.idle, "Idle", "no use seen, or quiet for a year")}${tile("unknown", counts.unknown, "Not yet known", "no proof either way")}${tile("jobs", audit.jobs.length, audit.jobs.length === 1 ? "Whole job" : "Whole jobs", "to replace end to end")}</div>
   ${save.length ? `<section><h2>Could stop paying for</h2><ul>${save.join("")}</ul><p class="sub">Check your contract for notice periods first.</p></section>` : ""}
   ${audit.jobs.length ? `<section><h2>What should replace it</h2><p class="sub">Each card is one whole job, start to finish. Only what is used, or what you say work needs, is replaced.</p>${audit.jobs.map(jobCard).join("")}</section>` : ""}
   ${planCard(plan)}
   ${by("used").length ? `<section><h2><span class="mark used">✓</span> Used</h2><p class="sub">Say whether work would stop without each one. That decides what the replacement must do.</p>${table(by("used"), { question: "Would work stop?", interactive, often: true })}</section>` : ""}
-  ${by("idle").length ? `<section><h2><span class="mark idle">–</span> Idle</h2><p class="sub">The scan saw no use at all, or nothing new for 13 months. Ask someone who would know, then answer here.</p>${table(by("idle"), { question: "Would work stop?", interactive })}</section>` : ""}
+  ${by("idle").length ? `<section><h2><span class="mark idle">–</span> Idle</h2><p class="sub">The scan saw no use at all, or nothing new for the 13 months before. Ask someone who would know, then answer here.</p>${table(by("idle"), { question: "Would work stop?", interactive })}</section>` : ""}
   ${by("unknown").length ? `<section><h2><span class="mark unknown">?</span> Not yet known</h2><p class="sub">These are not called unused. Counting real use for a few weeks settles most of them.</p>${table(by("unknown"), {})}</section>` : ""}
   ${by("not-in-plan").length ? `<section><h2>Not in your plan</h2><p>${esc(by("not-in-plan").map((r) => r.name).join(", "))}</p></section>` : ""}
   ${by("settings").length ? `<section><h2>Settings screens found</h2><p>${esc(by("settings").map((r) => r.name).join(", "))}</p>${audit.logs.length ? `<p class="sub">Logs that could show more: ${esc(audit.logs.join(", "))}.</p>` : ""}</section>` : ""}

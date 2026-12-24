@@ -4,18 +4,24 @@ import { mergeUsage } from "./lib/recording.js";
 import { fileName, makeBundle, toCsv } from "./lib/bundle.js";
 import { renderReport, standalone } from "./lib/report-view.js";
 import { SYSTEM, draftPlan, planInput } from "./lib/plan.js";
-import { answersKey, download, filesKey, planKey, read, scanKey, write } from "./store.js";
+import { answersKey, download, filesKey, planKey, scanKey, update, write } from "./store.js";
 
 const host = new URLSearchParams(location.search).get("app") || "";
 const $ = (id) => document.getElementById(id);
+const KEYS = [scanKey, filesKey, answersKey, planKey].map((key) => key(host));
 let scan, usage, answers, audit, plan, offer;
+let loads = 0;
 
 async function load() {
-  scan = await read(scanKey(host));
+  const mine = loads += 1;
+  const saved = await chrome.storage.local.get(KEYS);
+  if (mine !== loads) return; // something changed again meanwhile
+  const [found, files = [], given = {}, draft = null] = KEYS.map((key) => saved[key]);
+  scan = found;
   if (!scan) { $("report").textContent = "There is no scan for this app in this browser."; return; }
-  usage = mergeUsage(await read(filesKey(host), []));
-  answers = await read(answersKey(host), {});
-  plan = await read(planKey(host));
+  usage = mergeUsage(files);
+  answers = given;
+  plan = draft;
   offer ??= await fetch("offer.json").then((r) => r.json()).catch(() => null);
   draw();
 }
@@ -56,9 +62,9 @@ const actions = {
     button.disabled = true;
     $("said").textContent = "Claude is writing the plan. This can take a minute or two.";
     try {
-      plan = { at: new Date().toISOString(), input, plan: await draftPlan({ key, input }) };
-      await write(planKey(host), plan);
-      draw();
+      const drafted = await draftPlan({ key, input });
+      if (!scan) throw new Error("This scan was deleted in another window.");
+      await write(planKey(host), { at: new Date().toISOString(), input, plan: drafted });
       $("said").textContent = "The plan is on the report above.";
     } catch (error) {
       $("said").textContent = "";
@@ -84,11 +90,10 @@ document.addEventListener("click", async (event) => {
 document.addEventListener("change", async (event) => {
   const key = event.target.dataset?.answer;
   if (!key) return;
-  answers = { ...answers, [key]: event.target.value };
-  if (!event.target.value) delete answers[key];
-  await write(answersKey(host), answers);
-  draw();
+  const { value } = event.target;
+  await update(answersKey(host), {}, ({ [key]: before, ...others }) => (value ? { ...others, [key]: value } : others));
 });
 
-chrome.storage.local.onChanged.addListener((changes) => { if (scanKey(host) in changes || filesKey(host) in changes) load(); });
+// Draws this report again after each change, also one made in another tab.
+chrome.storage.local.onChanged.addListener((changes) => { if (KEYS.some((key) => key in changes)) load(); });
 load();

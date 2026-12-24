@@ -89,7 +89,8 @@ the two versions on generated cases.
   dates, counts of runs, or counted use will do.
 - **Idle:** needs proof. An empty list, in an account you confirm is over a year
   old. A complete list that says "never" for each item. Or a complete list of
-  work, such as orders, with nothing new for 13 months. Nothing may narrow the
+  work, such as orders, with nothing new for the 13 months before the page was
+  read. Opening the report later changes nothing in it. Nothing may narrow the
   list, and nothing on the page may be left unexplained. It still means "the scan
   saw no use", so ask the people who would know.
 - **Not yet known:** everything else. Examples are a board of cards, a list with a

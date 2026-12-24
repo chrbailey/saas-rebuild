@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildAudit } from "../../extension/lib/evidence.js";
 import { mergeUsage } from "../../extension/lib/recording.js";
-import { NOW, dates, lastRun, list, page, scanOf } from "./helpers.mjs";
+import { dates, lastRun, list, page, scanOf } from "./helpers.mjs";
 
 const one = (p, options = {}, scan = {}) => {
-  const audit = buildAudit({ scan: scanOf([p], scan), usage: null, answers: {}, now: NOW, ...options });
+  const audit = buildAudit({ scan: scanOf([p], scan), usage: null, answers: {}, ...options });
   return audit.rows.find((r) => r.key === p.key);
 };
 
@@ -71,7 +71,7 @@ const days = (n) => Array.from({ length: n }, (_, i) => `2026-12-${String(i + 1)
 
 test("counted use settles what a scan cannot; no counted use settles nothing", () => {
   const usage = mergeUsage([usageFile("aaaaaaaa", { "/reports": { opens: 30, days: days(12), actions: { "Export CSV": 4 } } }), usageFile("bbbbbbbb", { "/reports": { opens: 3, days: days(2), actions: {} } })]);
-  const audit = buildAudit({ scan: scanOf([page("Reports", "/reports"), page("Forecast", "/forecast")]), usage, answers: {}, now: NOW });
+  const audit = buildAudit({ scan: scanOf([page("Reports", "/reports"), page("Forecast", "/forecast")]), usage, answers: {} });
   const [reports, forecast] = audit.rows;
   assert.equal(reports.bucket, "used");
   assert.equal(reports.feature.usage, "daily");
@@ -82,20 +82,20 @@ test("counted use settles what a scan cannot; no counted use settles nothing", (
 
 test("a screen staff use but the scan missed is added", () => {
   const usage = mergeUsage([usageFile("aaaaaaaa", { "/payroll/calendar": { opens: 9, days: days(4), actions: {} }, "/orders/:id": { opens: 40, days: days(15), actions: {} } })]);
-  const audit = buildAudit({ scan: scanOf([page("Orders", "/orders")]), usage, answers: {}, now: NOW });
+  const audit = buildAudit({ scan: scanOf([page("Orders", "/orders")]), usage, answers: {} });
   assert.deepEqual(audit.rows.map((r) => [r.name, r.bucket]), [["Orders", "used"], ["Payroll calendar", "used"]]);
 });
 
 test("a person's answer decides keep and drop", () => {
   const pages = [page("Invoices", "/invoices", { tables: [list(90, 25)] }), page("Quotes", "/quotes", { tables: [list(0, 0)], empty: true })];
-  const before = buildAudit({ scan: scanOf(pages), usage: null, answers: {}, now: NOW });
+  const before = buildAudit({ scan: scanOf(pages), usage: null, answers: {} });
   assert.deepEqual(before.rows.map((r) => r.feature.verdict), [undefined, undefined]);
-  const after = buildAudit({ scan: scanOf(pages), usage: null, answers: { "/invoices": "stops", "/quotes": "fine" }, now: NOW });
+  const after = buildAudit({ scan: scanOf(pages), usage: null, answers: { "/invoices": "stops", "/quotes": "fine" } });
   assert.deepEqual(after.rows.map((r) => r.feature.verdict), ["KEEP", "DROP"]);
   assert.equal(after.interviews.length, 2);
-  const needed = buildAudit({ scan: scanOf(pages), usage: null, answers: { "/quotes": "stops" }, now: NOW });
+  const needed = buildAudit({ scan: scanOf(pages), usage: null, answers: { "/quotes": "stops" } });
   assert.notEqual(needed.rows[1].feature.verdict, "DROP");
-  const slows = buildAudit({ scan: scanOf(pages), usage: null, answers: { "/quotes": "slows" }, now: NOW });
+  const slows = buildAudit({ scan: scanOf(pages), usage: null, answers: { "/quotes": "slows" } });
   assert.notEqual(slows.rows[1].feature.verdict, "DROP", "someone still leans on it");
 });
 
@@ -106,7 +106,7 @@ test("used features become whole jobs with one target each", () => {
     page("Payments", "/payments", { tables: [recent()] }), page("Overdue reminders workflow", "/workflows/overdue-invoice", { tables: [list(1, 1, lastRun(1, 0, "2026-12-20"))] }),
     page("Employees", "/employees", { tables: [recent()] }), page("Custom widgets", "/widgets"),
   ];
-  const audit = buildAudit({ scan: scanOf(pages), usage: null, answers: {}, now: NOW });
+  const audit = buildAudit({ scan: scanOf(pages), usage: null, answers: {} });
   const cash = audit.jobs.find((j) => j.id === "quote-to-payment");
   assert.deepEqual(cash.steps.map((s) => s.name), ["Quotes", "Sales orders", "Invoices", "Overdue reminders workflow", "Payments"]);
   assert.deepEqual(cash.steps.map((s) => s.target), ["app", "app", "app", "automation", "specialist"]);
@@ -119,7 +119,7 @@ test("used features become whole jobs with one target each", () => {
 test("the answers decide what a job leaves out, and what it still has to settle", () => {
   const recent = () => list(500, 25, dates("2026-12-22", "2026-11-30", 18));
   const pages = [page("Invoices", "/invoices", { tables: [recent()] }), page("Payments", "/payments", { tables: [recent()] }), page("Quotes", "/quotes", { tables: [list(0, 0)], empty: true })];
-  const job = (quotes, payments = "stops") => buildAudit({ scan: scanOf(pages), answers: { "/invoices": "stops", ...(payments && { "/payments": payments }), ...(quotes && { "/quotes": quotes }) }, now: NOW }).jobs[0];
+  const job = (quotes, payments = "stops") => buildAudit({ scan: scanOf(pages), answers: { "/invoices": "stops", ...(payments && { "/payments": payments }), ...(quotes && { "/quotes": quotes }) } }).jobs[0];
   const short = (j) => ({ steps: j.steps.map((s) => s.name), leaveOut: j.leaveOut, unneeded: j.unneeded, needed: j.needed.map((n) => n.name), unanswered: j.unanswered, ready: j.ready });
   const both = { steps: ["Invoices", "Payments"], leaveOut: [], unneeded: [], needed: [], unanswered: 0, ready: false };
   assert.deepEqual(short(job("fine")), { ...both, leaveOut: ["Quotes"], ready: true });
@@ -130,7 +130,7 @@ test("the answers decide what a job leaves out, and what it still has to settle"
 });
 
 test("an idle job that work needs is kept, and one that nobody needs is not", () => {
-  const jobs = (answer) => buildAudit({ scan: scanOf([page("Payroll", "/payroll", { tables: [list(0, 0)], empty: true })]), answers: answer ? { "/payroll": answer } : {}, now: NOW }).jobs;
+  const jobs = (answer) => buildAudit({ scan: scanOf([page("Payroll", "/payroll", { tables: [list(0, 0)], empty: true })]), answers: answer ? { "/payroll": answer } : {} }).jobs;
   assert.deepEqual(jobs("fine"), []);
   assert.deepEqual(jobs(), []);
   const [job] = jobs("stops");
@@ -145,9 +145,9 @@ test("what could be cancelled is only what is idle with nothing left to check", 
     quiet("Tickets", "/tickets", "Service"), page("Conversations", "/chat", { group: "Service" }),
     page("Billing", "/settings/billing", { seats: [{ used: 4, total: 10 }] }),
     page("Users", "/settings/users", { tables: [list(10, 10, lastRun(7, 3, "2026-12-20", { header: "Last login", stale90: 2 }))] }),
-  ]), usage: null, answers: {}, now: NOW });
+  ]), usage: null, answers: {} });
   assert.deepEqual(audit.cancel.map((c) => c.what), ["6 unused seats"], "a module needs a person's word first");
-  const say = (marketing) => buildAudit({ scan: scanOf([quiet("Campaigns", "/campaigns", "Marketing"), quiet("Contacts", "/contacts", "Marketing")]), answers: { "/campaigns": "fine", "/contacts": marketing }, now: NOW });
+  const say = (marketing) => buildAudit({ scan: scanOf([quiet("Campaigns", "/campaigns", "Marketing"), quiet("Contacts", "/contacts", "Marketing")]), answers: { "/campaigns": "fine", "/contacts": marketing } });
   assert.deepEqual(say("fine").cancel.map((c) => c.what), ["Marketing"]);
   assert.deepEqual(say("slows").cancel, []);
   assert.deepEqual(audit.people, { total: 10, read: 10, never: 3, stale: 2, undated: 0 });
@@ -165,24 +165,24 @@ test("a page name that covers part of a list cannot prove 'never'", () => {
 });
 
 test("two menu entries that share an address are two features", () => {
-  const audit = buildAudit({ scan: scanOf([page("Shop", "/admin.php"), page("Orders", "/admin.php?page=orders"), page("Deals", "/deals"), page("Deals", "/deals?view=board")]), now: NOW });
+  const audit = buildAudit({ scan: scanOf([page("Shop", "/admin.php"), page("Orders", "/admin.php?page=orders"), page("Deals", "/deals"), page("Deals", "/deals?view=board")]) });
   assert.deepEqual(audit.rows.map((r) => r.name), ["Shop", "Orders", "Deals"]);
 });
 
 test("a frame that most pages share explains nothing about one of them", () => {
   const empty = (name, key, extra = {}) => page(name, key, { tables: [], empty: true, blocks: ["~side"], ...extra });
   const pages = [empty("Quotes", "/quotes"), empty("Invoices", "/invoices"), empty("Bills", "/bills", { blocks: ["~side", "~own"] }), page("Payroll", "/payroll", { status: "locked", lock: "~ad", blocks: ["~side", "~ad"] }), empty("Orders", "/orders", { lock: "~ad" }), empty("Deals", "/deals", { lock: "~ad" })];
-  const audit = buildAudit({ scan: scanOf(pages), now: NOW });
+  const audit = buildAudit({ scan: scanOf(pages) });
   assert.deepEqual(Object.fromEntries(audit.rows.map((r) => [r.name, r.bucket])), { Quotes: "idle", Invoices: "idle", Bills: "unknown", Payroll: "unknown", Orders: "idle", Deals: "idle" });
 });
 
 test("a failed load never helps to call a screen idle, however many pages share it", () => {
   const names = ["Invoices", "Orders", "Quotes", "Bills"];
-  const audit = (extra) => buildAudit({ scan: scanOf(names.map((name) => page(name, "/" + name.toLowerCase(), { empty: true, ...extra }))), now: NOW }).rows.map((row) => row.bucket);
+  const audit = (extra) => buildAudit({ scan: scanOf(names.map((name) => page(name, "/" + name.toLowerCase(), { empty: true, ...extra }))) }).rows.map((row) => row.bucket);
   assert.deepEqual(audit({}), ["idle", "idle", "idle", "idle"]);
   assert.deepEqual(audit({ failed: true }), ["unknown", "unknown", "unknown", "unknown"]);
   assert.deepEqual(audit({ background: ["~00000001"] }), ["idle", "idle", "idle", "idle"], "a usage counter that fails on every page");
-  const one = buildAudit({ scan: scanOf(names.map((name, i) => page(name, "/" + name.toLowerCase(), { empty: true, background: i ? [] : ["~00000001"] }))), now: NOW });
+  const one = buildAudit({ scan: scanOf(names.map((name, i) => page(name, "/" + name.toLowerCase(), { empty: true, background: i ? [] : ["~00000001"] }))) });
   assert.deepEqual(one.rows.map((row) => row.bucket).sort(), ["idle", "idle", "idle", "unknown"], "on one page only, it may be the list");
 });
 
@@ -190,7 +190,7 @@ test("a module at an address whose name is not kept is not offered while staff u
   const quiet = (name, key) => page(name, key, { group: "Marketing", tables: [list(0, 0)], empty: true });
   const scan = scanOf([quiet("Campaigns", "/@~0123abcd/campaigns"), quiet("Contacts", "/@~0123abcd/contacts")]);
   const answers = Object.fromEntries(Object.keys(scan.pages).map((key) => [key, "fine"]));
-  const audit = (screens) => buildAudit({ scan, answers, now: NOW, usage: mergeUsage([{ code: "abcd2345", role: "Sales", from: "2026-12-01", to: "2026-12-20", screens }]) });
+  const audit = (screens) => buildAudit({ scan, answers, usage: mergeUsage([{ code: "abcd2345", role: "Sales", from: "2026-12-01", to: "2026-12-20", screens }]) });
   const opened = { opens: 3, days: ["2026-12-02"], actions: {} };
   assert.deepEqual(audit({ "/orders": opened }).cancel.map((c) => c.what), ["Marketing"]);
   assert.deepEqual(audit({ "/@x/segments": opened }).cancel, []);
@@ -199,7 +199,7 @@ test("a module at an address whose name is not kept is not offered while staff u
 test("every address staff used below one screen counts for that screen, once", () => {
   const used = (...keys) => mergeUsage([usageFile("aaaaaaaa", Object.fromEntries(keys.map((key, i) => [key, { opens: i + 1, days: days(i + 1), actions: {} }])))]);
   const rows = (pages, usage, extra = {}) => {
-    const audit = buildAudit({ scan: scanOf(pages, extra), usage, now: NOW });
+    const audit = buildAudit({ scan: scanOf(pages, extra), usage });
     assert.equal(new Set(audit.rows.map((r) => r.key)).size, audit.rows.length, "one row for each key");
     return audit.rows.map((r) => [r.key, r.name, r.bucket, r.recorded?.opens]);
   };
@@ -214,7 +214,7 @@ test("every address staff used below one screen counts for that screen, once", (
 
 test("people and days are counted once, across every address of a screen", () => {
   const on = (...dates) => ({ opens: dates.length, days: dates, actions: {} });
-  const row = (...files) => buildAudit({ scan: scanOf([page("Orders", "/orders")]), usage: mergeUsage(files), now: NOW }).rows[0];
+  const row = (...files) => buildAudit({ scan: scanOf([page("Orders", "/orders")]), usage: mergeUsage(files) }).rows[0];
   const two = row(usageFile("aaaaaaaa", { "/orders": on("2026-12-01") }), usageFile("bbbbbbbb", { "/orders/:id": on("2026-12-02") }));
   assert.match(two.because, /^Used by 2 of 2 people on 2 days/);
   assert.match(two.feature.evidence.find((e) => e.plane === "telemetry").claim, /on 2 days by 2 of 2 people/);
@@ -225,10 +225,31 @@ test("people and days are counted once, across every address of a screen", () =>
 });
 
 test("a screen that asks the admin to upgrade is in use when staff use it", () => {
-  const audit = (usage) => buildAudit({ scan: scanOf([page("Forecast", "/forecast", { status: "locked" })]), usage, now: NOW }).rows;
+  const audit = (usage) => buildAudit({ scan: scanOf([page("Forecast", "/forecast", { status: "locked" })]), usage }).rows;
   assert.deepEqual(audit(null).map((r) => r.bucket), ["not-in-plan"]);
   const [row, ...more] = audit(mergeUsage([usageFile("aaaaaaaa", { "/forecast": { opens: 9, days: days(4), actions: {} } })]));
   assert.equal(more.length, 0);
   assert.equal(row.bucket, "used");
   assert.match(row.because, /upgrade/i);
+});
+
+test("a page is judged by the day it was read, however late the report is opened", (t) => {
+  const invoices = (readAt) => page("Invoices", "/invoices", { readAt, tables: [list(9, 9, dates("2026-12-20", "2026-12-01", 6))] });
+  const payroll = (readAt) => page("Payroll", "/payroll", { readAt, tables: [list(0, 0)], empty: true });
+  const audit = (pages, extra) => buildAudit({ scan: scanOf(pages, extra) });
+  const read = "2026-12-23T10:00:00.000Z";
+  const fresh = audit([invoices(read), payroll(read)]);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2028-06-01T00:00:00Z") });
+  assert.deepEqual(audit([invoices(read), payroll(read)]), fresh, "the report does not change by itself");
+  assert.equal(fresh.rows[0].feature.usage, "weekly");
+
+  // A scan that goes on in a later year does not read the earlier pages again.
+  const later = "2028-05-30T09:00:00.000Z";
+  const [early, late] = audit([invoices(read), page("Orders", "/orders", { readAt: later, tables: [list(9, 9, dates("2026-12-20", "2026-12-01", 6))] })], { finishedAt: later }).rows;
+  assert.deepEqual([early.bucket, late.bucket], ["used", "idle"]);
+  assert.deepEqual([early, late].map((row) => row.feature.evidence[0].observed_at), ["2026-12-23T10:00:00Z", "2028-05-30T09:00:00Z"]);
+  const young = audit([payroll(read), page("Quotes", "/quotes", { readAt: later, tables: [list(0, 0)], empty: true })], { since: "2026-06-01", finishedAt: later }).rows;
+  assert.deepEqual(young.map((row) => row.bucket), ["unknown", "idle"], "the account was not a year old when the first page was read");
+  // A scan saved by an earlier copy has no time for each page.
+  assert.equal(audit([invoices(undefined)], { finishedAt: null }).rows[0].bucket, "used");
 });

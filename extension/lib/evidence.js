@@ -172,9 +172,12 @@ function recordedFor(page, usage, claimed, own) {
   };
 }
 
-export function buildAudit({ scan, usage = null, answers = {}, now = new Date().toISOString() }) {
-  const longLived = Boolean(scan.since) && age(scan.since, now) >= YEAR_DAYS;
-  const observedAt = (scan.finishedAt || scan.startedAt).replace(/\.\d+Z$/, "Z");
+export function buildAudit({ scan, usage = null, answers = {} }) {
+  // A page is judged by the day it was read. Judged by today, a list in use would
+  // turn idle in a saved report, although nobody has looked at it again.
+  const readAt = (page) => page.readAt || scan.finishedAt || scan.startedAt;
+  const second = (at) => at.replace(/\.\d+Z$/, "Z");
+  const longLived = (now) => Boolean(scan.since) && age(scan.since, now) >= YEAR_DAYS;
   const pages = Object.values(scan.pages);
   const keys = new Set(pages.map((p) => p.key));
   // "/admin.php?page=orders" and "/admin.php?page=coupons" are two features.
@@ -195,7 +198,7 @@ export function buildAudit({ scan, usage = null, answers = {}, now = new Date().
     for (let n = 2; ids.has(id); n += 1) id = `${slug(page.name)}-${n}`;
     ids.add(id);
     const source = `Usage audit of ${scan.scope.host}, ${safePath(page.key)}`;
-    const cite = (part, fields) => ({ evidence_id: `${id}-${part}`, source, observed_at: observedAt, confidence: "high", sensitivity: "internal", ...fields });
+    const cite = (part, fields) => ({ evidence_id: `${id}-${part}`, source, observed_at: second(readAt(page)), confidence: "high", sensitivity: "internal", ...fields });
     const evidence = [];
     let usageValue = "unknown";
     let bucket = "unknown";
@@ -243,7 +246,7 @@ export function buildAudit({ scan, usage = null, answers = {}, now = new Date().
       const { criticality, text } = ANSWERS[answer];
       const statement = `st-${id}`;
       interviews.push({
-        schema_version: SCHEMA_VERSION, statement_id: statement, session: { session_id: "usage-audit", channel: "live", collected_at: observedAt, collected_by: "administrator" },
+        schema_version: SCHEMA_VERSION, statement_id: statement, session: { session_id: "usage-audit", channel: "live", collected_at: second(readAt(page)), collected_by: "administrator" },
         respondent: { respondent_id: "r-01", role: "administrator", user_group: "administrators" }, consent: { recorded: true, scopes: ["teardown"] },
         topic: "keep", text, verbatim: false, sensitivity: "internal", feature_id: id, linked_by: "analyst",
       });
@@ -270,7 +273,7 @@ export function buildAudit({ scan, usage = null, answers = {}, now = new Date().
   for (const found of listed) {
     // "Upgrade now" on every page is an advertisement, not a locked feature.
     const page = found.status === "locked" && found.lock && frame.has(found.lock) ? { ...found, status: "opened" } : found;
-    add(page, readUse(page, { now, longLived, frame }), recordedFor(page, usage, claimed, own));
+    add(page, readUse(page, { now: readAt(page), longLived: longLived(readAt(page)), frame }), recordedFor(page, usage, claimed, own));
   }
   for (const key of Object.keys(usage?.screens || {})) {
     if (claimed.has(key)) continue;

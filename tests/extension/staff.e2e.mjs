@@ -4,7 +4,7 @@ import test, { after, before } from "node:test";
 import { assertNothingPlanted, choose, opened, save, shot, start, startScan, stored } from "./browser.mjs";
 import { makeSetup } from "../../extension/lib/recording.js";
 import { scopeFor } from "../../extension/lib/routes.js";
-import { page, scanOf } from "./helpers.mjs";
+import { list, page, scanOf } from "./helpers.mjs";
 
 let run, app;
 before(async () => { run = await start(); app = run.app; });
@@ -190,6 +190,29 @@ test("every open page shows the real state, and its button does what it says", a
   await panel.waitForFunction(async () => Object.keys((await chrome.storage.local.get("log")).log?.screens || {}).length === 2);
   assert.deepEqual(await opens(), { "/invoices": 1, "/quotes": 1 });
   for (const page of [one, two, panel]) await page.close();
+});
+
+test("two open reports share their answers, and neither loses one", async () => {
+  const panel = await run.openPanel();
+  const records = [list(9, 9)];
+  const scan = { ...savedScan(), pages: Object.fromEntries(["Invoices", "Quotes", "Orders", "Bills"].map((name) => page(name, `/${name.toLowerCase()}`, { tables: records })).map((p) => [p.key, p])) };
+  await panel.evaluate(({ key, value }) => chrome.storage.local.set({ [key]: value }), { key: `scan:${app.host}`, value: scan });
+  const [one, two] = [await run.openReport(), await run.openReport()];
+  const saved = () => panel.evaluate((key) => chrome.storage.local.get(key).then((all) => all[key]), `answers:${app.host}`);
+  const shown = (report) => report.evaluate(() => Object.fromEntries([...document.querySelectorAll("[data-answer]")].map((el) => [el.dataset.answer, el.value])));
+  await one.selectOption('[data-answer="/invoices"]', "stops");
+  await two.selectOption('[data-answer="/quotes"]', "fine");
+  await Promise.all([one.selectOption('[data-answer="/orders"]', "slows"), two.selectOption('[data-answer="/bills"]', "stops")]);
+  const all = { "/invoices": "stops", "/quotes": "fine", "/orders": "slows", "/bills": "stops" };
+  for (const report of [one, two]) await report.waitForFunction((n) => [...document.querySelectorAll("[data-answer]")].filter((el) => el.value).length === n, 4);
+  assert.deepEqual(await saved(), all);
+  assert.deepEqual(await shown(one), all);
+  assert.deepEqual(await shown(two), all);
+  await one.selectOption('[data-answer="/quotes"]', "");
+  await two.waitForFunction(() => document.querySelector('[data-answer="/quotes"]').value === "");
+  assert.equal("/quotes" in (await saved()), false);
+  await Promise.all([one.close(), two.close()]);
+  await panel.close();
 });
 
 test("an answer stays with its page when the page gets a new key", async () => {

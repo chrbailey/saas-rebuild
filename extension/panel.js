@@ -6,7 +6,7 @@ import { fileName } from "./lib/bundle.js";
 import { STATUS, esc } from "./lib/report-view.js";
 import { clearRules, openScanTab, readTab } from "./scan-tab.js";
 import { startCounting, stateOf } from "./counting.js";
-import { LOG, download, filesKey, forgetScan, loadScan, pickFiles, read, registrable, remove, saveScan, scanKey, write } from "./store.js";
+import { LOG, download, filesKey, forgetScan, loadScan, pickFiles, read, registrable, remove, saveScan, scanKey, update } from "./store.js";
 
 const PAGES = 150;
 const YEAR = 366;
@@ -265,7 +265,7 @@ const actions = {
     const texts = await pickFiles({ multiple: true });
     if (!texts.length) return;
     const added = texts.map((text) => readUsageFile(text, scan));
-    await write(filesKey(scope.host), [...(await read(filesKey(scope.host), [])), ...added]);
+    await update(filesKey(scope.host), [], (files) => [...files, ...added]);
     note = `${plural(added.length, "file")} added. The report now includes ${added.length === 1 ? "it" : "them"}.`;
   },
   async "forget-files"() { await remove(filesKey(scope.host)); },
