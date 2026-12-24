@@ -77,15 +77,17 @@ function readUse(page, { now, longLived, frame }) {
     const dated = (use) => tables.flatMap((t) => t.columns.filter((c) => use.includes(c.use) && c.newest).map((c) => ({ ...c, table: t }))).sort((a, b) => (a.newest < b.newest ? 1 : -1));
     const recent = (day) => age(day, now) <= QUIET_DAYS;
     const unread = tables.some((t) => t.columns.some((c) => c.unread));
-    // Every list on the page was seen to its end, or runs from new to old, and holds no recent date anywhere.
+    // Every list on the page was seen to its end, or runs from new to old, dates every row, and holds no recent date anywhere.
     const settled = page.settled !== false && !limit && !other && !unread;
-    const allOld = (use) => settled && tables.every((t) => !t.live && !(t.freshest && recent(t.freshest)) && t.columns.some((c) => use.includes(c.use) && c.newest && !recent(c.latest || c.newest) && (isWhole(t) || c.newestFirst)));
+    const allOld = (use) => settled && tables.every((t) => !t.live && !(t.freshest && recent(t.freshest)) && t.columns.some((c) => use.includes(c.use) && c.newest && !c.undated && !recent(c.latest || c.newest) && (isWhole(t) || c.newestFirst)));
     const whyNot = (newest) => {
       if (unread) return `Some dates in this list could not be read; the newest that could is ${pretty(newest)}`;
       if (limit) return `The newest date shown is ${pretty(newest)}, but ${limit}`;
       if (other) return `The newest date in this list is ${pretty(newest)}, but the page shows more than this list`;
       if (tables.some((t) => t.live)) return `Nothing new since ${pretty(newest)}, but some of the list is marked as active or open`;
       if (tables.some((t) => t.freshest && recent(t.freshest))) return `Nothing new since ${pretty(newest)}, but the list also shows a recent or coming date`;
+      const gap = tables.flatMap((t) => t.columns.map((c) => ({ ...c, rows: t.rows }))).find((c) => c.undated && c.newest === newest);
+      if (gap) return `Nothing new since ${pretty(newest)}, but ${gap.undated} of the ${many(gap.rows, "row")} shown ${gap.undated === 1 ? "has" : "have"} no date`;
       return `${many(total, "record")}${!table.total || table.total.atLeast ? " or more" : ""}, and the part shown ends at ${pretty(newest)}. The rest could be newer`;
     };
 
@@ -280,7 +282,7 @@ export function buildAudit({ scan, usage = null, answers = {}, now = new Date().
 
   const roster = pages.filter((p) => p.type === "people").map(mainTable).filter(Boolean)
     .map((t) => ({ t, c: t.columns.find((c) => c.use === "last-used") })).find(({ c }) => c);
-  const people = roster ? { total: Math.max(roster.t.total?.value ?? 0, roster.t.rows), read: roster.t.rows, never: roster.c.never, stale: roster.c.stale90 } : null;
+  const people = roster ? { total: Math.max(roster.t.total?.value ?? 0, roster.t.rows), read: roster.t.rows, never: roster.c.saidNever, stale: roster.c.stale90, undated: (roster.c.undated || 0) + (roster.c.unread || 0) } : null;
   const seats = pages.filter((p) => p.type === "billing").flatMap((p) => p.seats || []).filter((s) => s.total >= s.used);
   const count = (bucket) => rows.filter((r) => r.bucket === bucket).length;
   return {

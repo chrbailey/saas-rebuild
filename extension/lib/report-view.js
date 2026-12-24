@@ -90,6 +90,7 @@ function limits(audit, scan, usage) {
   const away = [...new Set((scan.skipped["leaves-the-app"] || []).map((item) => item.label))].filter((label) => label && label !== NO_NAME && !label.includes("…"));
   if (away.length) out.push(`These open on another site or workspace, which the scan did not follow: ${away.slice(0, 12).join(", ")}${away.length > 12 ? ` and ${away.length - 12} more` : ""}.`);
   if (audit.counts.idle) out.push("“Idle” means that the scan looked at the whole list and saw no recent work. It cannot see why. Ask the people who would use a feature before you drop it.");
+  if (audit.people?.undated) out.push(`The user list shows no sign-in date that could be read for ${plural(audit.people.undated, "user")}. That does not mean “never”, so ${audit.people.undated === 1 ? "that sign-in is" : "those sign-ins are"} not listed for review. Check ${audit.people.undated === 1 ? "it" : "them"} in the app.`);
   if (!scan.since) out.push("Nobody confirmed that the company has used the app for over a year, so an empty list is “not yet known” and never “never used”.");
   out.push(usage ? `The counts cover ${plural(usage.people, "person", "people")} from ${day(usage.from)} to ${day(usage.to)}${usage.gaps ? `, with counting on for ${plural(usage.windowDays, "day")} of that time` : ""}. Work done by others, or at other times of year, is missing.` : "Nobody's daily use was counted. Lists and dates show what was done, not who does it or how.");
   out.push("The scan saw what the signed-in account can see. Work done through an API or another system does not show here.");
@@ -103,9 +104,10 @@ export function renderReport({ audit, scan, usage = null, plan = null, offer = n
   const tile = (kind, n, label, sub) => `<div class="tile ${kind}"><b>${n.toLocaleString("en-US")}</b>${label}<div class="sub">${sub}</div></div>`;
   const stopped = scan.status === "done" ? "" : `<p class="problem">${esc(STATUS[scan.status]?.[0] || "")} The numbers below cover the pages opened so far.</p>`;
   const people = audit.people;
+  const away = people ? [people.never && `${people.never} never signed in`, people.stale && `${people.stale} ${people.stale === 1 ? "has" : "have"} not signed in for 90 days`].filter(Boolean) : [];
   const save = [
     ...audit.cancel.map((c) => `<li><b>${esc(c.what)}</b>. ${esc(c.basis)}</li>`),
-    ...(people && people.never + people.stale > 0 ? [`<li><b>${plural(people.never + people.stale, "sign-in")} to review</b>. Of ${people.read < people.total ? `the ${plural(people.read, "user")} on the page that was read (${people.total.toLocaleString("en-US")} in all)` : plural(people.total, "user")}, ${people.never} never signed in and ${people.stale} ${people.stale === 1 ? "has" : "have"} not signed in for 90 days.</li>`] : []),
+    ...(away.length ? [`<li><b>${plural(people.never + people.stale, "sign-in")} to review</b>. Of ${people.read < people.total ? `the ${plural(people.read, "user")} on the page that was read (${people.total.toLocaleString("en-US")} in all)` : plural(people.total, "user")}, ${away.join(" and ")}.</li>`] : []),
     ...audit.confirm.map((group) => `<li><b>${esc(group)}, if you agree</b>. Every screen in it is idle. Answer for each one below, and it is listed here for good when nobody needs any of them.</li>`),
   ];
   return `<header><h1>${esc(scan.scope.label)}: what is used, and what could replace it</h1>

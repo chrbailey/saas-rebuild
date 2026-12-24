@@ -220,21 +220,24 @@ export async function extractPage(options = {}) {
       const told = parts.some(([one, two]) => one > 12 || two > 12);
       const dayFirst = told ? parts.some(([one]) => one > 12) : !/^en-US|^en$/i.test(options.locale || navigator.language);
       const read = texts.map((t) => readDate(t, dayFirst));
+      const past = (d) => d !== null && d <= now + DAY;
+      const dates = read.filter(past);
       // "05/11" can be May or November. The later reading keeps a list from looking older than it is.
-      const other = parts.length && !told ? texts.map((t) => readDate(t, !dayFirst)).filter((d) => d !== null && d <= now + DAY) : [];
-      const dates = read.filter((d) => d !== null && d <= now + DAY);
-      const never = lastUsed ? texts.filter((t) => NEVER.test(t) || /^[-–—]+$/.test(t) || t === "").length : 0;
-      const unread = texts.filter((t, n) => read[n] === null && t && !NEVER.test(t) && !/^[-–—]+$/.test(t)).length;
-      if (!dates.length && !never && !unread) return;
+      const swapped = parts.length && !told ? texts.map((t) => readDate(t, !dayFirst)) : [];
+      const latest = read.map((d, n) => Math.max(...[d, swapped[n] ?? null].filter(past))).filter(Number.isFinite);
+      // Only the word "never" says never. An empty cell or a dash says nothing.
+      const saidNever = texts.filter((t) => NEVER.test(t)).length;
+      const undated = texts.filter((t) => /^[-–—]*$/.test(t)).length;
+      const unread = texts.filter((t, n) => read[n] === null).length - saidNever - undated;
+      if (!dates.length && !unread && !(lastUsed && (saidNever || undated))) return;
       const days = [...new Set(dates.map(isoDay))].sort();
       const sort = closest(heads[i], "[aria-sort]")?.getAttribute("aria-sort");
       const falling = dates.every((d, n) => n === 0 || d <= dates[n - 1]);
       columns.push({
-        header, use: lastUsed ? "last-used" : "activity", counted: dates.length, never,
-        saidNever: texts.filter((t) => NEVER.test(t)).length,
-        unread, latest: dates.length ? isoDay(Math.max(...dates, ...other)) : null,
+        header, use: lastUsed ? "last-used" : "activity", counted: dates.length, saidNever, undated, unread,
+        latest: dates.length ? isoDay(Math.max(...latest)) : null,
         newest: days.at(-1) ?? null, oldest: days[0] ?? null, days: days.length,
-        stale90: dates.filter((d) => now - d > 90 * DAY).length,
+        stale90: latest.filter((d) => now - d > 90 * DAY).length,
         newestFirst: falling && (sort === "descending" || (days.length >= 3 && dates.length === rows.length)),
       });
     });
@@ -456,7 +459,7 @@ export async function extractPage(options = {}) {
       const sorted = [...new Set(days)].sort();
       tables.push({
         headers: [], rows: alike.length, samples: 0, freshest: sorted.at(-1), live: 0, total: readTotal(parent, alike.length, false), more: more.next || more.pages > 1,
-        columns: [{ header: "Date", use: "activity", counted: days.length, never: 0, saidNever: 0, unread: 0, latest: sorted.at(-1), newest: sorted.at(-1), oldest: sorted[0], days: sorted.length, stale90: 0, newestFirst: days.length >= 3 && days.every((d, n) => n === 0 || d <= days[n - 1]) }],
+        columns: [{ header: "Date", use: "activity", counted: days.length, saidNever: 0, undated: alike.length - days.length, unread: 0, latest: sorted.at(-1), newest: sorted.at(-1), oldest: sorted[0], days: sorted.length, stale90: 0, newestFirst: days.length >= 3 && days.every((d, n) => n === 0 || d <= days[n - 1]) }],
       });
       holds = true;
       break;

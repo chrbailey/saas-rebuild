@@ -4,7 +4,7 @@ import { buildAudit } from "../../extension/lib/evidence.js";
 import { draftPlan, planInput, planRequest } from "../../extension/lib/plan.js";
 import { mergeUsage } from "../../extension/lib/recording.js";
 import { renderReport, standalone } from "../../extension/lib/report-view.js";
-import { NOW, dates, list, page, scanOf } from "./helpers.mjs";
+import { NOW, dates, lastRun, list, page, scanOf } from "./helpers.mjs";
 
 const scan = scanOf([page("Invoices", "/invoices", { group: "Sales", tables: [list(1204, 25, dates("2026-12-22", "2026-11-30", 18))] }), page("<img src=x onerror=alert(1)> orders", "/orders"), page("Quotes", "/quotes", { tables: [list(0, 0)], empty: true })]);
 const audit = buildAudit({ scan, usage: null, answers: { "/invoices": "stops" }, now: NOW });
@@ -62,6 +62,15 @@ test("the report says when counting was off for part of the time", () => {
   const html = (...files) => { const usage = mergeUsage(files); return renderReport({ audit: buildAudit({ scan, usage, now: NOW }), scan, usage }); };
   assert.match(html(file("aaaaaaaa", "2026-12-01", "2026-12-07"), file("bbbbbbbb", "2026-12-15", "2026-12-21")), /from Dec 1, 2026 to Dec 21, 2026, with counting on for 14 days of that time\./);
   assert.match(html(file("aaaaaaaa", "2026-12-01", "2026-12-07")), /from Dec 1, 2026 to Dec 7, 2026\. Work done by others/);
+});
+
+test("a sign-in with no date is not offered as one to stop paying for", () => {
+  const html = (column) => { const users = scanOf([page("Users", "/settings/users", { tables: [list(3, 3, column)] })]); return renderReport({ audit: buildAudit({ scan: users, now: NOW }), scan: users }); };
+  const blank = html(lastRun(0, 0, null, { header: "Last login", undated: 3 }));
+  assert.doesNotMatch(blank, /Could stop paying|to review|never signed in/);
+  assert.match(blank, /shows no sign-in date that could be read for 3 users\. That does not mean “never”/);
+  assert.match(html(lastRun(2, 0, "2026-12-20", { header: "Last login", undated: 1, stale90: 1 })), /<b>1 sign-in to review<\/b>\. Of 3 users, 1 has not signed in for 90 days\./);
+  assert.match(html(lastRun(1, 2, "2026-01-20", { header: "Last login", stale90: 1 })), /Of 3 users, 2 never signed in and 1 has not signed in for 90 days\./);
 });
 
 test("page text cannot become markup in the report or the saved copy", () => {

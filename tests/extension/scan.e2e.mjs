@@ -57,7 +57,7 @@ test("the report matches what is known about the app", async () => {
   assert.deepEqual(found, { ...TRUTH, Kudos: "unknown", "Unnamed screen": "unknown" });
   assert.deepEqual(audit.could_cancel.map((c) => c.what), ["6 unused seats"], "nobody has said that Marketing is not needed");
   assert.match(await report.textContent("body"), /Marketing, if you agree/);
-  assert.deepEqual(audit.sign_ins, { total: 10, read: 10, never: 3, stale: 2 });
+  assert.deepEqual(audit.sign_ins, { total: 10, read: 10, never: 3, stale: 2, undated: 0 });
   const usage = Object.fromEntries(audit.feature_inventory.map((f) => [f.name, f]));
   assert.equal(usage.Invoices.observed_signals.record_count, 1204);
   assert.equal(usage.Invoices.usage, "daily");

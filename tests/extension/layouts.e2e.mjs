@@ -22,7 +22,7 @@ const menu = (...items) => `<nav>${items.map(([href, text]) => `<a href="${href}
 const later = (html, ms) => `<script>setTimeout(()=>{document.getElementById("box").innerHTML=${JSON.stringify(html)}},${ms})</script>`;
 
 /** Scan a small site and return the finished scan, its audit, and what the server was asked for. */
-async function scanSite(pages, { answers = {}, runs = 1, start = "/home", usage = null, limits = {}, serve = null, wait = { emptyMs: 1800 } } = {}) {
+async function scanSite(pages, { answers = {}, runs = 1, start = "/home", usage = null, limits = {}, serve = null, wait = { emptyMs: 1800 }, now = Date.now() } = {}) {
   const asked = [];
   const server = http.createServer((request, response) => {
     asked.push(request.url);
@@ -39,7 +39,7 @@ async function scanSite(pages, { answers = {}, runs = 1, start = "/home", usage 
   const page = await browser.newPage({ locale: "en-US" });
   const read = async () => {
     const frames = [];
-    for (const frame of page.frames()) frames.push(await frame.evaluate(`(${extractPage})(${JSON.stringify({ now: Date.now(), locale: "en-US" })})`));
+    for (const frame of page.frames()) frames.push(await frame.evaluate(`(${extractPage})(${JSON.stringify({ now, locale: "en-US" })})`));
     return mergeFrames(frames, (url) => inScope(url, scope));
   };
   const scan = createScan({ startUrl: base + start, scope, since: "2021-01-01" });
@@ -52,7 +52,7 @@ async function scanSite(pages, { answers = {}, runs = 1, start = "/home", usage 
   await page.close();
   server.closeAllConnections();
   server.close();
-  const audit = buildAudit({ scan, answers, usage });
+  const audit = buildAudit({ scan, answers, usage, now: new Date(now).toISOString() });
   return { scan, audit, asked, names, statuses, row: (name) => audit.rows.find((r) => r.name === name) };
 }
 
@@ -142,7 +142,7 @@ test("numbers beside a list are not its total, and paging is not a seat count", 
     ["Billing", "/settings/billing", "<p>Showing 1–25 of 412 users</p><p>4 of 10 seats used</p>", "settings"],
   ]);
   assert.deepEqual(site.audit.cancel.map((c) => c.what), ["6 unused seats"]);
-  assert.deepEqual(site.audit.people, { total: 412, read: 10, never: 3, stale: 0 });
+  assert.deepEqual(site.audit.people, { total: 412, read: 10, never: 3, stale: 0, undated: 0 });
 });
 
 test("names in menus stay out of everything that is kept", async () => {
@@ -202,6 +202,28 @@ test("an old date proves nothing about a list of people, things or places", asyn
     ["Bills", "/bills", table(["Bill", "Created"], rows(25, (i) => [`B${i}`, day(1500 - i * 3)])), "unknown"],
   ]);
   assert.match(site.row("Tasks").because, /dates.*could not be read/);
+});
+
+test("a missing date is not a date, and it is not \"never\"", async () => {
+  const old = (i) => day(500 + i * 40);
+  const site = await judge([
+    ["Users", "/settings/users", table(["Name", "Last login"], rows(10, (i) => [`U${i}`, ["Never", "", "", "—", "Invited", day(200)][i] ?? day(i)]), "10 users"), "settings"],
+    ["Orders", "/orders", table(["Order", "Created"], rows(8, (i) => [`O${i}`, i < 3 ? old(i) : ""]), "8 orders"), "unknown"],
+    ["Clients", "/clients", table(["Name", "Last activity"], rows(8, (i) => [`C${i}`, i < 5 ? old(i) : "--"]), "8 clients"), "unknown"],
+    ["Sequences", "/automation/sequences", table(["Name", "Last run"], rows(8, (i) => [`S${i}`, i < 5 ? old(i) : ""]), "8 sequences"), "unknown"],
+    // Another column dates every row, or the page says "Never" itself: nothing is left to explain.
+    ["Bills", "/bills", table(["Bill", "Created", "Submitted"], rows(8, (i) => [`B${i}`, old(i), i < 3 ? old(i) : ""]), "8 bills"), "idle"],
+    ["Rules", "/automation/rules", table(["Name", "Last run"], rows(8, (i) => [`R${i}`, i < 5 ? old(i) : "Never"]), "8 rules"), "idle"],
+  ]);
+  assert.deepEqual(site.audit.people, { total: 10, read: 10, never: 1, stale: 1, undated: 4 });
+  for (const name of ["Orders", "Clients", "Sequences"]) assert.match(site.row(name).because, /[35] of the 8 rows shown have no date/, name);
+});
+
+test("a sign-in date that can be read two ways counts as the later one", async () => {
+  // "10/12" is 10 December to the app, and October 12 to a browser set to en-US. "03/04" is long ago either way.
+  const dates = ["09/12/2026", "10/12/2026", "11/12/2026", "03/04/2026"];
+  const site = await scanSite({ "/home": menu(["/settings/users", "Users"]), "/settings/users": `${menu(["/settings/users", "Users"])}<h1>Users</h1>${table(["Name", "Last login"], dates.map((date, i) => [`U${i}`, date]), "4 users")}` }, { now: Date.parse("2026-12-20T12:00:00Z") });
+  assert.deepEqual(site.audit.people, { total: 4, read: 4, never: 0, stale: 1, undated: 0 });
 });
 
 test("a page with two lists is as fresh as the fresher one", () => judge([

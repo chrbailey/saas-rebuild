@@ -150,7 +150,7 @@ test("what could be cancelled is only what is idle with nothing left to check", 
   const say = (marketing) => buildAudit({ scan: scanOf([quiet("Campaigns", "/campaigns", "Marketing"), quiet("Contacts", "/contacts", "Marketing")]), answers: { "/campaigns": "fine", "/contacts": marketing }, now: NOW });
   assert.deepEqual(say("fine").cancel.map((c) => c.what), ["Marketing"]);
   assert.deepEqual(say("slows").cancel, []);
-  assert.deepEqual(audit.people, { total: 10, read: 10, never: 3, stale: 2 });
+  assert.deepEqual(audit.people, { total: 10, read: 10, never: 3, stale: 2, undated: 0 });
   assert.ok(audit.rows.every((r) => r.name !== "Users" || r.bucket === "settings"));
 });
 

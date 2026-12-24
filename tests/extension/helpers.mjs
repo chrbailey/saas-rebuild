@@ -9,8 +9,8 @@ export function page(name, key, extra = {}) {
     empty: false, filtered: null, seats: [], hidden: false, settled: true, tables: [], ...extra };
 }
 export const list = (total, rows, ...columns) => ({ rows, samples: 0, total: total === null ? null : { value: total, atLeast: false }, headers: [], columns });
-export const dates = (newest, oldest, days, extra = {}) => ({ header: "Created", use: "activity", counted: days, never: 0, saidNever: 0, newest, oldest, days, stale90: 0, newestFirst: true, ...extra });
-export const lastRun = (counted, saidNever, newest, extra = {}) => ({ header: "Last run", use: "last-used", counted, never: saidNever, saidNever, newest, oldest: newest, days: counted ? 1 : 0, stale90: 0, newestFirst: false, ...extra });
+export const dates = (newest, oldest, days, extra = {}) => ({ header: "Created", use: "activity", counted: days, saidNever: 0, undated: 0, unread: 0, newest, oldest, days, stale90: 0, newestFirst: true, ...extra });
+export const lastRun = (counted, saidNever, newest, extra = {}) => ({ header: "Last run", use: "last-used", counted, saidNever, undated: 0, unread: 0, newest, oldest: newest, days: counted ? 1 : 0, stale90: 0, newestFirst: false, ...extra });
 export function scanOf(pages, extra = {}) {
   return { version: 1, scope: SCOPE, since: "2021-03-01", startedAt: NOW, finishedAt: NOW, status: "done", accounts: [], queue: [], pages: Object.fromEntries(pages.map((p) => [p.key, p])),
     seen: [], children: {}, skipped: {}, unopened: [], recordLinks: 0, notOpened: 0, opened: pages.length, ...extra };

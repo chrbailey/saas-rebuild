@@ -95,9 +95,12 @@ the two versions on generated cases.
 - **Not yet known:** everything else. Examples are a board of cards, a list with a
   filter or a control the scan does not recognise, a screen that waits for a
   search, a queue that can be empty because the work is done, a list that does not
-  say how long it is, a page that did not load fully, or a date the scan cannot
-  read. Being set up is not proof of use, and a few quiet weeks are not proof of
-  the opposite.
+  say how long it is, a page that did not load fully, a row with no date, or a
+  date the scan cannot read. Being set up is not proof of use, and a few quiet
+  weeks are not proof of the opposite.
+
+The report says that a person never signed in only when the app itself says
+"never". An empty or unreadable sign-in date is reported as not known.
 
 Old dates on a list of people, products, or contracts are normal, so there only an
 old "last used" or "last activity" date counts as quiet.
