@@ -29,6 +29,8 @@ let queue = Promise.resolve();
 const next = (work) => (queue = queue.then(work, work));
 
 async function handle(message, sender) {
+  // The scan opens screens by itself, and that is nobody's use of them.
+  if (sender.tab && sender.tab.id === (await chrome.storage.session.get("scanTab")).scanTab) return "off";
   const log = await read(LOG);
   const ours = sender.url?.startsWith(chrome.runtime.getURL(""));
   if (ours && message.type === "forget") { await detach(); await remove(LOG); return "off"; }

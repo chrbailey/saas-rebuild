@@ -3,6 +3,7 @@
 import { cadence, decide, deriveUsage } from "./rules.js";
 import { NO_NAME, nameFromKey, classifyRoute, isCleared, isQueue, recordsWork } from "./classify.js";
 import { buildJobs, cancelCandidates } from "./jobs.js";
+import { listOf } from "./routes.js";
 import { safePath } from "./words.js";
 
 export const SCHEMA_VERSION = "0.13.0";
@@ -143,9 +144,20 @@ function readUse(page, { now, longLived, frame }) {
   return none("No count, date, or log on this page shows whether it is used");
 }
 
-function recordedFor(page, usage, claimed) {
+// "/deals?view=board" is another look at "/deals", not a second feature.
+const VIEW = /\?(view|tab|section)=[^&]*$/;
+/** The screen that an address staff opened belongs to. */
+function screenOf(key) {
+  const list = listOf(key);
+  const path = list.split("?")[0];
+  return VIEW.test(list) && classifyRoute("", path).type === "data" ? path : list;
+}
+
+/** What staff did on this screen, its records, and its other views, unless those have a row of their `own`. */
+function recordedFor(page, usage, claimed, own) {
   if (!usage) return null;
-  const mine = Object.keys(usage.screens).filter((key) => !claimed.has(key) && (key === page.key || key === page.alias || key.startsWith(page.key + "/:id") || (page.alias && key.startsWith(page.alias + "/:id"))));
+  const names = [page.key, page.alias].filter(Boolean);
+  const mine = Object.keys(usage.screens).filter((key) => !claimed.has(key) && (names.includes(key) || (!own.has(key) && names.includes(screenOf(key)))));
   if (!mine.length) return null;
   const parts = mine.map((key) => { claimed.add(key); return usage.screens[key]; });
   const actions = {};
@@ -163,15 +175,15 @@ export function buildAudit({ scan, usage = null, answers = {}, now = new Date().
   const observedAt = (scan.finishedAt || scan.startedAt).replace(/\.\d+Z$/, "Z");
   const pages = Object.values(scan.pages);
   const keys = new Set(pages.map((p) => p.key));
-  // "/deals?view=board" is another look at "/deals", not a second feature.
   // "/admin.php?page=orders" and "/admin.php?page=coupons" are two features.
-  const listed = pages.filter((p) => !(p.type === "data" && /\?(view|tab|section)=[^&]*$/.test(p.key) && keys.has(p.key.split("?")[0])));
+  const listed = pages.filter((p) => !(p.type === "data" && VIEW.test(p.key) && keys.has(p.key.split("?")[0])));
   for (const item of scan.queue) {
     if (item.area !== "nav" || !item.key || keys.has(item.key)) continue;
     listed.push({ key: item.key, name: item.label || nameFromKey(item.key), group: item.group, ...classifyRoute(item.label === NO_NAME ? "" : item.label, item.key), status: "queued", tables: [], actions: [], seats: [] });
   }
   const frame = frameOf(pages);
   const claimed = new Set();
+  const own = new Set(listed.map((p) => p.key));
   const interviews = [];
   const ids = new Set();
   const rows = [];
@@ -210,7 +222,11 @@ export function buildAudit({ scan, usage = null, answers = {}, now = new Date().
     } else if (usage && bucket === "unknown" && page.status === "opened") {
       because = `${use.because.replace(/\.$/, "")}. Not opened by the ${many(usage.people, "person", "people")} counted, which does not prove it is unused`;
     }
-    if (page.status === "locked") { bucket = "not-in-plan"; because = "Not part of your plan"; }
+    if (page.status === "locked") {
+      // A colleague can have a seat that the admin lacks.
+      if (recorded) because += ". Your own sign-in was asked to upgrade";
+      else { bucket = "not-in-plan"; because = "Not part of your plan"; }
+    }
     else if (ADMIN_TYPES.has(page.type)) bucket = "settings";
 
     const answer = ANSWERS[answers[page.key]] ? answers[page.key] : null;
@@ -252,14 +268,14 @@ export function buildAudit({ scan, usage = null, answers = {}, now = new Date().
   for (const found of listed) {
     // "Upgrade now" on every page is an advertisement, not a locked feature.
     const page = found.status === "locked" && found.lock && frame.has(found.lock) ? { ...found, status: "opened" } : found;
-    add(page, readUse(page, { now, longLived, frame }), ["opened", "error"].includes(page.status) ? recordedFor(page, usage, claimed) : null);
+    add(page, readUse(page, { now, longLived, frame }), recordedFor(page, usage, claimed, own));
   }
   for (const key of Object.keys(usage?.screens || {})) {
     if (claimed.has(key)) continue;
-    const base = key.replace(/\/:id.*$/, "") || key;
+    const base = screenOf(key);
     const name = base.split("/").filter((s) => s && !s.startsWith(":")).length > 1 ? twoPart(base) : nameFromKey(base);
     const page = { key: base, name, group: "", ...classifyRoute(name, base), status: "recorded", tables: [], actions: [], seats: [] };
-    add(page, { state: "unknown", because: "The scan did not reach this screen", measure: null }, recordedFor({ key }, usage, claimed));
+    add(page, { state: "unknown", because: "The scan did not reach this screen", measure: null }, recordedFor(page, usage, claimed, own));
   }
 
   const roster = pages.filter((p) => p.type === "people").map(mainTable).filter(Boolean)

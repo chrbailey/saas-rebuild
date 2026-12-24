@@ -131,8 +131,8 @@ test("records opened by staff count for their list, also where its address is ke
   const zanzibar = screenKey("https://zanzibar.example.com/orders", { scope });
   const quiet = scanOf([page("Lease abstracts", ABSTRACTS), page("Orders", zanzibar)], { scope });
   const log = startLog(readSetup(JSON.stringify(makeSetup({ scan: quiet, days: 21, now: NOW })), NOW, () => "example.com"), { role: "Finance", code: "abcd2345", now: NOW });
-  for (const url of ["https://app.example.com/abstracts/991", "https://zanzibar.example.com/orders/991/quillfeather"]) addEvent(log, { kind: "open", url, at: at("02") });
-  assert.deepEqual(Object.keys(log.screens), [`${ABSTRACTS}/:id`, `${zanzibar}/:id/:x`]);
+  for (const url of ["https://app.example.com/abstracts?id=991", "https://zanzibar.example.com/orders/991/quillfeather"]) addEvent(log, { kind: "open", url, at: at("02") });
+  assert.deepEqual(Object.keys(log.screens), [`${ABSTRACTS}?:id`, `${zanzibar}/:id/:x`]);
   const usage = mergeUsage([readUsageFile(JSON.stringify(makeUsageFile(log, NOW)), quiet)]);
   assert.deepEqual(buildAudit({ scan: quiet, usage, now: NOW }).rows.map((row) => [row.key, row.bucket]).sort(), [[zanzibar, "used"], [ABSTRACTS, "used"]].sort());
 });

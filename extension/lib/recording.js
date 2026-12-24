@@ -1,6 +1,6 @@
 // Counting real use, with consent: the admin's setup file, what one person's
 // browser keeps, the file they send back, and the merge.
-import { inScope, isSignIn, screenKey, scopeFor } from "./routes.js";
+import { inScope, isSignIn, listOf, scopeFor, screenKey } from "./routes.js";
 import { safeLabel, safePath } from "./words.js";
 
 export const ROLES = ["Sales", "Marketing", "Finance", "Operations", "Service", "People", "Management", "Admin", "Other"];
@@ -57,8 +57,9 @@ export function readSetup(text, now = new Date().toISOString(), domainOf = () =>
 /** Screens on the admin's list keep their address, also above a record; any other keeps listed words only. */
 function keptKey(key, listed) {
   if (listed.has(key)) return key;
-  const [list] = key.split("/:id");
-  return listed.has(list) ? list + safePath(key.slice(list.length)) : safePath(key);
+  const list = listOf(key);
+  const rest = key.slice(list.length);
+  return listed.has(list) ? list + (/^[?&]:id$/.test(rest) ? rest : safePath(rest)) : safePath(key);
 }
 
 export function startLog(setup, { role, code, now = new Date().toISOString() }) {

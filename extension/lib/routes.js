@@ -211,6 +211,8 @@ export function asksForPart(url, { accounts = [], params = {}, scope = null } = 
 }
 
 export const isRecordRoute = (key) => /(^|[/?&]):id(?=$|[/?&#])/.test(key);
+/** The screen that lists the record at this key: "/orders" for "/orders/:id/edit" and "/orders?:id". */
+export const listOf = (key) => key.replace(/\/:id(?=$|[/?#]).*$/, "").replace(/[?&]:id$/, "") || key;
 
 // "deleteUser", "bulk_delete", and "bulk-delete" all split into the same words.
 const split = (text) => text.replace(/([a-z])([A-Z])/g, "$1-$2").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);

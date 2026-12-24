@@ -1,7 +1,8 @@
 // One person agrees, works, and sends counts back; the admin adds the files.
 import assert from "node:assert/strict";
 import test, { after, before } from "node:test";
-import { assertNothingPlanted, choose, save, shot, start, stored } from "./browser.mjs";
+import { assertNothingPlanted, choose, opened, save, shot, start, startScan, stored } from "./browser.mjs";
+import { makeSetup } from "../../extension/lib/recording.js";
 import { scopeFor } from "../../extension/lib/routes.js";
 import { page, scanOf } from "./helpers.mjs";
 
@@ -83,6 +84,29 @@ test("staff agree, use the app, and send a file that holds counts only", async (
   await save(report, '[data-do="html"]');
   await report.close();
   await panel.close();
+  await work.close();
+});
+
+test("the screens a scan opens are nobody's use", async () => {
+  const panel = await run.openPanel();
+  await panel.evaluate(() => chrome.storage.local.clear());
+  await panel.reload();
+  await choose(panel, '[data-do="open-setup"]', [JSON.stringify(makeSetup({ scan: savedScan(), days: 21 }))]);
+  await panel.click('[data-do="agree"]');
+  await panel.waitForSelector('[data-do="save-count"]');
+  await startScan(panel);
+  await opened(panel, 4);
+  const tab = run.context.pages().find((p) => p.url().startsWith(app.url));
+  assert.equal(await tab.locator("saas-usage-count").count(), 0, "no badge where nothing is counted");
+  // Closing the panel leaves the scan tab open on the last screen it opened.
+  await panel.close();
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  const work = await run.context.newPage();
+  await work.goto(app.url + "/reports");
+  await work.waitForSelector("saas-usage-count", { state: "attached" });
+  const again = await run.openPanel();
+  assert.deepEqual(Object.keys((await stored(again, "log")).screens), ["/reports"], "only the screen that the person opened");
+  await again.close();
   await work.close();
 });
 

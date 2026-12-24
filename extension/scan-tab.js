@@ -19,6 +19,8 @@ export async function openScanTab(scope, { patienceMs = 20000, tabId = null } = 
   const kept = tabId === null ? null : await chrome.tabs.update(tabId, { active: true }).catch(() => null);
   const tab = kept || await chrome.tabs.create({ url: "about:blank", active: true });
   try {
+    // Staff counting may be on in this browser too. It leaves this tab out, also after the scan.
+    await chrome.storage.session.set({ scanTab: tab.id });
     await chrome.declarativeNetRequest.updateSessionRules({
       removeRuleIds: RULES,
       addRules: [

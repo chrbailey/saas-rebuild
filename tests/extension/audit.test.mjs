@@ -173,3 +173,28 @@ test("a module at an address whose name is not kept is not offered while staff u
   assert.deepEqual(audit({ "/orders": opened }).cancel.map((c) => c.what), ["Marketing"]);
   assert.deepEqual(audit({ "/@x/segments": opened }).cancel, []);
 });
+
+test("every address staff used below one screen counts for that screen, once", () => {
+  const used = (...keys) => mergeUsage([usageFile("aaaaaaaa", Object.fromEntries(keys.map((key, i) => [key, { opens: i + 1, days: days(i + 1), actions: {} }])))]);
+  const rows = (pages, usage, extra = {}) => {
+    const audit = buildAudit({ scan: scanOf(pages, extra), usage, now: NOW });
+    assert.equal(new Set(audit.rows.map((r) => r.key)).size, audit.rows.length, "one row for each key");
+    return audit.rows.map((r) => [r.key, r.name, r.bucket, r.recorded?.opens]);
+  };
+  const records = ["/orders/:id", "/orders/:id/edit", "/orders?:id", "/orders?view=board", "/orders"];
+  assert.deepEqual(rows([], used(...records)), [["/orders", "Orders", "used", 15]], "the scan never reached the list");
+  assert.deepEqual(rows([page("Orders", "/orders")], used(...records)), [["/orders", "Orders", "used", 15]]);
+  assert.deepEqual(rows([page("Orders", "/orders"), page("Board", "/orders?view=board")], used(...records)), [["/orders", "Orders", "used", 15]]);
+  assert.deepEqual(rows([page("Settings", "/settings"), page("Tags", "/settings?tab=tags")], used("/settings?tab=tags")).map((r) => r[3]), [undefined, 1], "two set-up screens stay two");
+  for (const status of ["denied", "error", "unread"]) assert.deepEqual(rows([page("Payroll", "/payroll", { status })], used("/payroll")), [["/payroll", "Payroll", "used", 1]], status);
+  assert.deepEqual(rows([], used("/payroll"), { queue: [{ key: "/payroll", label: "Payroll", group: "", area: "nav" }], status: "running" }), [["/payroll", "Payroll", "used", 1]]);
+});
+
+test("a screen that asks the admin to upgrade is in use when staff use it", () => {
+  const audit = (usage) => buildAudit({ scan: scanOf([page("Forecast", "/forecast", { status: "locked" })]), usage, now: NOW }).rows;
+  assert.deepEqual(audit(null).map((r) => r.bucket), ["not-in-plan"]);
+  const [row, ...more] = audit(mergeUsage([usageFile("aaaaaaaa", { "/forecast": { opens: 9, days: days(4), actions: {} } })]));
+  assert.equal(more.length, 0);
+  assert.equal(row.bucket, "used");
+  assert.match(row.because, /upgrade/i);
+});
