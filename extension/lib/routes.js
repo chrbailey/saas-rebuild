@@ -129,14 +129,19 @@ function pathKey(path, accounts) {
   return "/" + segments.join("/");
 }
 
+const SCREEN_ID = /^(menu|action|module|view|screen|page)_?id$/i;
+// Filters, sorting, paging, people, and bookkeeping never make a new screen.
+const SAME_SCREEN = /^(status|state|sort.*|order|order_?by|dir|direction|filters?|q|query|search|date.*|from|to|since|until|period|range|lang.*|locale|theme|page_?(no|num|number|size)|per_?page|limit|offset|cursor|start|ref|referrer|source|src|whence|sc|ts?|v|utm_.*|return.*|redirect.*|next|back|continue|owner|assignee|user|email|contact|customer|.*(token|secret|session|csrf|xsrf|auth|signature|key))$/i;
+/** Could this parameter tell screens apart, once a menu shows two entries that differ in it? */
+const canTell = (name) => /^[a-z][\w.-]{0,39}$/.test(name) && !SAME_SCREEN.test(name) && (!/^([a-z]+_?)?id$/.test(name) || SCREEN_ID.test(name));
+
 /**
- * One key per screen: no record numbers, account numbers, sorting, or paging.
- * `params` names the parameters that tell screens at one address apart. A screen
- * at a sister address of `scope` starts with "/@" and the part that differs.
+ * The parts of a key: where it is, what tells it apart, and what could do so but
+ * is not known to yet.
  */
-export function routeKey(url, accounts = new Set(), params = {}, scope = null) {
+function readRoute(url, accounts, params, scope) {
   const u = parse(url);
-  if (!u) return "";
+  if (!u) return null;
   const sister = sisterOf(u, scope);
   const full = (path) => (sister ? "/@" + sister + (path === "/" ? "" : path) : path);
   let key = pathKey(u.pathname, accounts);
@@ -145,28 +150,43 @@ export function routeKey(url, accounts = new Set(), params = {}, scope = null) {
     const inner = parse("https://x.invalid" + hash[1]);
     if (inner && inner.pathname !== "/") key = (key === "/" ? "/" : key) + "#" + pathKey(inner.pathname, accounts);
   }
-  const told = params[maskKey(full(key))] || [];
-  // "/app#invoices" is a screen only where the menu itself uses such addresses.
-  if (told.includes("#") && plainHash(u)) key += "#" + pathKey(plainHash(u), accounts);
+  const at = maskKey(full(key));
+  const told = params[at] || [];
   const kept = [];
+  const left = {};
+  // "/app#invoices" is a screen only where the menu itself uses such addresses.
+  if (plainHash(u)) {
+    const part = "#" + pathKey(plainHash(u), accounts);
+    if (told.includes("#")) key += part; else left["#"] = part;
+  }
   let record = false;
   for (const [raw, value] of paramsOf(u)) {
     const name = raw.toLowerCase();
+    const part = `${name}=${value.toLowerCase().replace(/[^\p{L}\p{N}_-]+/gu, "-")}`;
+    const short = value && value.length <= 80;
     if (name === "rectype" && /^\d{1,6}$/.test(value)) kept.push(`rectype=${value}`);
     else if (VIEW_PARAMS.has(name) && /^[a-z][a-z_-]{1,30}$/i.test(value)) kept.push(`${name}=${value.toLowerCase()}`);
-    else if (told.includes(name) && value && value.length <= 80) kept.push(`${name}=${value.toLowerCase().replace(/[^\p{L}\p{N}_-]+/gu, "-")}`);
+    else if (told.includes(name) && short) kept.push(part);
     else if (/^([a-z]+_?)?id$/i.test(name) && !OWNER_ID.test(name) && value) record = true;
+    else if (canTell(name) && short) left[name] = part;
   }
   if (record) kept.push(":id");
-  return full(key) + (kept.length ? "?" + kept.sort((a, b) => (a === ":id") - (b === ":id") || (a < b ? -1 : 1)).join("&") : "");
+  return { at, path: full(key), kept, left, query: paramsOf(u) };
+}
+const joinKey = (path, kept) => path + (kept.length ? "?" + [...kept].sort((a, b) => (a === ":id") - (b === ":id") || (a < b ? -1 : 1)).join("&") : "");
+
+/**
+ * One key per screen: no record numbers, account numbers, sorting, or paging.
+ * `params` names the parameters that tell screens at one address apart. A screen
+ * at a sister address of `scope` starts with "/@" and the part that differs.
+ */
+export function routeKey(url, accounts = new Set(), params = {}, scope = null) {
+  const route = readRoute(url, accounts, params, scope);
+  return route ? joinKey(route.path, route.kept) : "";
 }
 
 /** The key that is kept: routeKey() with every unlisted word replaced by a code. */
 export const screenKey = (url, { accounts = [], params = {}, scope = null } = {}) => maskKey(routeKey(url, new Set(accounts), params, scope));
-
-const SCREEN_ID = /^(menu|action|module|view|screen|page)_?id$/i;
-// Filters, sorting, paging, people, and bookkeeping never make a new screen.
-const SAME_SCREEN = /^(status|state|sort.*|order|order_?by|dir|direction|filters?|q|query|search|date.*|from|to|since|until|period|range|lang.*|locale|theme|page_?(no|num|number|size)|per_?page|limit|offset|cursor|start|ref|referrer|source|src|whence|sc|ts?|v|utm_.*|return.*|redirect.*|next|back|continue|owner|assignee|user|email|contact|customer|.*(token|secret|session|csrf|xsrf|auth|signature|key))$/i;
 
 /** Which parameters tell menu entries at one address apart, such as ?type= in NetSuite. */
 export function learnParams(links, accounts, params = {}, scope = null) {
@@ -181,8 +201,7 @@ export function learnParams(links, accounts, params = {}, scope = null) {
   const learned = { ...params };
   for (const [path, entries] of groups) {
     if (new Set(entries.map((e) => e.text)).size < 2) continue;
-    let names = [...new Set(entries.flatMap((e) => [...e.values.keys()]))].filter((name) => /^[a-z][\w.-]{0,39}$/.test(name) && !SAME_SCREEN.test(name) && (!/^([a-z]+_?)?id$/.test(name) || SCREEN_ID.test(name))
-      && new Set(entries.map((e) => e.values.get(name) || "")).size > 1);
+    let names = [...new Set(entries.flatMap((e) => [...e.values.keys()]))].filter((name) => canTell(name) && new Set(entries.map((e) => e.values.get(name) || "")).size > 1);
     // "?open=12" beside a customer's name is a record in a side column, not a menu entry.
     const feature = ({ text }) => !/\d/.test(text) && text.split(/[^\p{L}]+/u).some((word) => word.length > 1 && knownWord(word));
     const records = (name) => !SCREEN_ID.test(name) && entries.every((e) => /^\d*$/.test(e.values.get(name) || "")) && entries.filter(feature).length < entries.length / 2;
@@ -198,17 +217,31 @@ const BOOKKEEPING = /^(sort.*|order|order_?by|dir|direction|page|page_?(no|num|n
 const PICKS = /(stage|status|state|region|owner|assign|category|priority|source|channel|team|filter|query|search|tag|segment|date|period|year|month)/i;
 const WHOLE_VIEW = /^(all|any|list|table|grid|board|kanban|cards?|default|index|main|overview|0|false|no)$|(^|[-_])all($|[-_])/i;
 
-/** Does the address itself ask for part of a list, such as ?assignee=me? */
-export function asksForPart(url, { accounts = [], params = {}, scope = null } = {}) {
-  const u = parse(url);
-  if (!u) return false;
-  const told = params[maskKey(routeKey(url, new Set(accounts), {}, scope).split("?")[0].split("#")[0])] || [];
-  return paramsOf(u).some(([raw, value]) => {
-    const name = raw.toLowerCase();
-    if (!value.trim() || BOOKKEEPING.test(name) || WHOLE_VIEW.test(value)) return false;
-    return !told.includes(name) || PICKS.test(name);
-  });
+/**
+ * What to remember of an address that is not kept, so that its key can follow what
+ * later pages teach: the parts that may turn out to tell it apart, in codes and
+ * listed words like the key itself, and what asks for part of a list ("" for what always does).
+ */
+export function restOf(url, { accounts = [], params = {}, scope = null } = {}) {
+  const route = readRoute(url, new Set(accounts), params, scope);
+  if (!route) return null;
+  const left = Object.fromEntries(Object.entries(route.left).map(([name, part]) => [name, maskKey(name === "#" ? "/" + part : "/?" + part).slice(name === "#" ? 1 : 2)]));
+  const asks = route.query.filter(([name, value]) => value.trim() && !BOOKKEEPING.test(name) && !WHOLE_VIEW.test(value)).map(([raw]) => raw.toLowerCase()).map((name) => (canTell(name) && !PICKS.test(name) ? name : ""));
+  return { at: route.at, left, asks: [...new Set(asks)] };
 }
+
+/** The key of such an address now that `params` may name more of its parts. */
+export function laterKey(key, rest, params) {
+  const names = (params[rest?.at] || []).filter((name) => Object.hasOwn(rest.left, name));
+  const [path, query = ""] = key.split("?");
+  const kept = query.split("&").filter(Boolean);
+  const hash = names.includes("#") && !path.endsWith(rest.left["#"]) ? rest.left["#"] : "";
+  return joinKey(path + hash, [...new Set([...kept, ...names.filter((name) => name !== "#").map((name) => rest.left[name])])]);
+}
+
+/** Does the address itself ask for part of a list, such as ?assignee=me? */
+export const stillAsks = (rest, params) => Boolean(rest) && rest.asks.some((name) => !(params[rest.at] || []).includes(name));
+export const asksForPart = (url, { accounts = [], params = {}, scope = null } = {}) => stillAsks(restOf(url, { accounts, params, scope }), params);
 
 export const isRecordRoute = (key) => /(^|[/?&]):id(?=$|[/?&#])/.test(key);
 /** The screen that lists the record at this key: "/orders" for "/orders/:id/edit" and "/orders?:id". */

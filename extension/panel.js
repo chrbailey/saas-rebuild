@@ -160,6 +160,12 @@ const change = (work) => alone(async () => {
   return work();
 });
 const unsure = (key, entry) => { names[key] = entry; };
+const moves = [];
+const renamed = (from, to) => {
+  if (from in names) { names[to] ??= names[from]; delete names[from]; }
+  moves.push([from, to]);
+};
+const save = () => saveScan(scan, names, moves.splice(0));
 
 async function scanNow(recall = []) {
   const limits = { pages: scan.opened + PAGES };
@@ -181,10 +187,10 @@ async function scanNow(recall = []) {
       signInTab = null;
       await runScan(scan, tab, {
         limits, from, recall, shouldStop: () => live.stop,
-        unsure,
+        unsure, renamed,
         onProgress: async (_, item) => {
           live.name = item ? item.label : "";
-          await saveScan(scan, names);
+          await save();
           await draw();
         },
       });
@@ -232,8 +238,8 @@ const actions = {
     const facts = await readTab(tab.id, scope);
     if (!facts) throw new Error("This page could not be read.");
     const page = await change(async () => {
-      const added = addPage(scan, facts, unsure);
-      await saveScan(scan, names);
+      const added = addPage(scan, facts, unsure, renamed);
+      await save();
       return added;
     });
     note = page?.status === "opened" ? `Added “${page.name}”.${scan.queue.length ? ` ${plural(scan.queue.length, "new link")} found. Continue the scan to open ${scan.queue.length === 1 ? "it" : "them"}.` : ""}` : "That page is already in the scan.";
@@ -246,7 +252,7 @@ const actions = {
         settleName(scan, key, ticked.has(key) ? names[key] : {});
         delete names[key];
       }
-      await saveScan(scan, names);
+      await save();
     });
     note = `${ticked.size ? `${plural(ticked.size, "name")} kept.` : "None kept. Screens without a name stay unnamed."}${scan.queue.length ? ` ${plural(scan.queue.length, "page")} waiting. Continue the scan to open ${scan.queue.length === 1 ? "it" : "them"}.` : ""}`;
   },

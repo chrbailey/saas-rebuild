@@ -192,4 +192,17 @@ test("every open page shows the real state, and its button does what it says", a
   for (const page of [one, two, panel]) await page.close();
 });
 
+test("an answer stays with its page when the page gets a new key", async () => {
+  const panel = await run.openPanel();
+  const kept = await panel.evaluate(async () => {
+    const { answersKey, read, saveScan, write } = await import("./store.js");
+    const host = "answers.example.com";
+    await write(answersKey(host), { "/list": "fine", "/orders": "stops" });
+    await saveScan({ scope: { host }, queue: [], pages: {} }, {}, [["/list", "/list?kind=bills"], ["/other", "/other?kind=x"]]);
+    return read(answersKey(host));
+  });
+  assert.deepEqual(kept, { "/list?kind=bills": "fine", "/orders": "stops" });
+  await panel.close();
+});
+
 test("no page of the extension reported an error", () => assert.deepEqual(run.errors, []));

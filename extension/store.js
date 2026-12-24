@@ -13,8 +13,13 @@ const namesKey = (host) => `names:${host}`;
 
 // An address or a menu name can hold a customer's or a person's name. Both stay in
 // this browser's memory until it closes; the saved scan holds neither.
-export async function saveScan(scan, names = {}) {
+// `moves` lists pages whose key changed, so that an answer given earlier stays with its page.
+export async function saveScan(scan, names = {}, moves = []) {
   const { host } = scan.scope;
+  const answers = moves.length ? await read(answersKey(host), {}) : {};
+  const given = moves.filter(([from]) => from in answers);
+  for (const [from, to] of given) { answers[to] ??= answers[from]; delete answers[from]; }
+  if (given.length) await write(answersKey(host), answers);
   await chrome.storage.session.set({ [linksKey(host)]: Object.fromEntries(scan.queue.map((item) => [item.key || "", item.href])), [namesKey(host)]: names });
   await write(scanKey(host), { ...scan, queue: scan.queue.map((item) => ({ ...item, href: null })) });
 }

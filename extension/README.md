@@ -138,6 +138,9 @@ python skills/saas-rebuild/tools/render_status.py runs/example
 - An app can live at several addresses, such as `app.example.com` and
   `billing.example.com`. The scan covers them and keeps their screens apart. It
   does not open an address that looks like another customer's workspace.
+- Some apps use one address for several screens, such as `/list?kind=bills` and
+  `/list?kind=orders`. The scan tells them apart once one page shows both in its
+  menu. When no page does, only the first is listed.
 - When a request for data is refused on a page, an empty list there is "not yet
   known", even if the same request is refused on every page.
 - Google, Microsoft, and Zoho share one sign-in across many products, so there it

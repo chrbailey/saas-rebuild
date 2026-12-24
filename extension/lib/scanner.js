@@ -1,10 +1,11 @@
 // The scan: which page to open next, what to keep from it, and when to stop.
 // The driver opens and reads pages; everything else here is plain data.
-import { accountIds, asksForPart, inScope, isRecordRoute, learnParams, linkRisk, otherWorkspace, screenKey } from "./routes.js";
+import { accountIds, inScope, isRecordRoute, laterKey, learnParams, linkRisk, otherWorkspace, restOf, screenKey, stillAsks } from "./routes.js";
 import { NO_NAME, classifyRoute, nameFromKey, readsLikeAFeature, screenName, tidy } from "./classify.js";
 import { safeLabel, safePath } from "./words.js";
 
 const LIMITS = { pages: 150, perParent: 25, pauseMs: 400, refusals: 2, errors: 3 };
+const ASKS = "its address asks for part of the list";
 const SECRET_PARAM = /token|secret|password|passwd|session|csrf|xsrf|auth|signature|sig$|^sid$|^code$|api_?key/i;
 
 export function createScan({ startUrl, scope, since = null, now = new Date().toISOString() }) {
@@ -64,30 +65,57 @@ function nameOf(item, title, key) {
   return nameFromKey(key);
 }
 
-/** Learn which parameters tell screens apart, and bring the waiting keys up to date. */
-function learn(scan, links) {
+/**
+ * Learn which parameters tell screens apart. Everything known so far moves to its
+ * new key: pages already read, `item` being read now, pages that wait, and what
+ * refers to them. Without that a page would be listed twice, and its old key
+ * would hide another screen that really lives there.
+ */
+function learn(scan, links, { item = null, wanted = null, renamed = () => {} } = {}) {
   const params = learnParams(links.filter((link) => inScope(link.href, scan.scope)), new Set(scan.accounts), scan.params, scan.scope);
   if (JSON.stringify(params) === JSON.stringify(scan.params)) return;
   scan.params = params;
+  const moved = new Map();
+  const move = (key, next) => { if (key && next !== key) moved.set(key, next); return next; };
+  for (const entry of [...scan.queue, item]) if (entry?.key) entry.key = move(entry.key, entry.href ? keyOf(scan, entry.href) : laterKey(entry.key, entry.rest, params));
+  for (const page of Object.values(scan.pages)) {
+    page.key = move(page.key, laterKey(page.key, page.rest, params));
+    if (page.alias) page.alias = move(page.alias, laterKey(page.alias, page.landed, params));
+    if (page.alias === page.key) page.alias = null;
+    if (page.filtered === ASKS && !stillAsks(page.landed || page.rest, params)) page.filtered = null;
+  }
+  if (!moved.size) return;
+  const now = (key) => moved.get(key) ?? key;
+  const all = (keys) => [...new Set(keys.map(now))];
+  const rekey = (map) => Object.fromEntries(Object.entries(map).map(([key, value]) => [now(key), value]));
+  scan.pages = Object.fromEntries(Object.values(scan.pages).map((page) => [page.key, page]));
+  for (const map of ["children", "within"]) scan[map] = rekey(scan[map]);
+  for (const key of Object.keys(scan.within)) scan.within[key] = all(scan.within[key]);
+  for (const entry of [...Object.values(scan.pages), ...Object.values(scan.asked), ...scan.queue, item]) if (entry?.via) entry.via = now(entry.via);
+  scan.seen = all(scan.seen);
+  scan.checked = all(scan.checked);
   const keys = new Set();
-  scan.queue = scan.queue.filter((item) => {
-    if (item.href && item.key) item.key = keyOf(scan, item.href);
-    return !item.key || (!keys.has(item.key) && keys.add(item.key));
-  });
+  scan.queue = scan.queue.filter(({ key }) => !key || (!keys.has(key) && keys.add(key)));
+  for (const [from, to] of moved) {
+    if (wanted?.delete(from)) wanted.add(to);
+    renamed(from, to);
+  }
 }
 
 /**
  * Learn which part of every address is the customer's account number. The first
  * page may show too few links to tell, so each page is asked until one does.
  */
-function learnAccounts(scan, urls) {
+function learnAccounts(scan, urls, { renamed = () => {} } = {}) {
   if (scan.accounts.length) return;
   scan.accounts = [...accountIds(urls.filter((href) => inScope(href, scan.scope)))];
   if (!scan.accounts.length || !scan.opened) return;
   const swap = (key) => key && key.split("/").map((part) => (scan.accounts.includes(part) ? ":account" : part)).join("/");
   const rekey = (map) => Object.fromEntries(Object.entries(map).map(([key, value]) => [swap(key), value]));
+  for (const key of new Set([...scan.seen, ...Object.keys(scan.asked)])) if (swap(key) !== key) renamed(key, swap(key));
   for (const map of ["pages", "params", "children", "over", "asked", "within"]) scan[map] = rekey(scan[map]);
   for (const page of Object.values(scan.pages)) Object.assign(page, { key: swap(page.key), alias: swap(page.alias), via: swap(page.via) });
+  for (const { rest, landed } of [...Object.values(scan.pages), ...scan.queue]) for (const kept of [rest, landed]) if (kept) kept.at = swap(kept.at);
   for (const key of Object.keys(scan.within)) scan.within[key] = scan.within[key].map(swap);
   for (const item of scan.queue) Object.assign(item, { key: item.href && item.key ? keyOf(scan, item.href) : swap(item.key), via: swap(item.via) });
   scan.seen = scan.seen.map(swap);
@@ -170,7 +198,7 @@ function takeLinks(scan, links, page, { unsure, wanted = new Set() }) {
     }
     delete scan.over[key];
     seen.add(key);
-    (menu ? nav : rest).push({ href: cleanUrl(link), key, label: name, group, area: link.area, via: here });
+    (menu ? nav : rest).push({ href: cleanUrl(link), key, label: name, group, area: link.area, via: here, rest: restOf(cleanUrl(link), scan) });
   }
   scan.seen = [...seen];
   const firstRest = scan.queue.findIndex((item) => item.area !== "nav");
@@ -186,11 +214,12 @@ const BLANK = { title: "", actions: [], tables: [], seats: [], fields: 0, switch
 
 function pageFrom(scan, item, facts, key) {
   const name = nameOf(item, facts.title, key);
+  const landed = facts.url ? restOf(cleanUrl({ href: facts.url, route: true }), scan) : null;
   return {
     key, name, group: item.group || "", ...classifyRoute(name === NO_NAME ? "" : name, key), status: "opened",
     alias: null, menu: item.area === "nav" && Boolean(item.label), title: safeLabel(facts.title), actions: [...new Set(facts.actions.map(safeLabel))].filter((a) => a && a !== "…").slice(0, 20),
     fields: facts.fields, switches: facts.switches, rowLinks: facts.rowLinks, empty: facts.empty, ever: Boolean(facts.ever), failed: Boolean(facts.failed), background: facts.background || [], content: Boolean(facts.content), seats: facts.seats,
-    filtered: facts.filtered || (facts.url && asksForPart(facts.url, scan) ? "its address asks for part of the list" : null),
+    filtered: facts.filtered || (stillAsks(landed, scan.params) ? ASKS : null), rest: item.href ? restOf(cleanUrl({ href: item.href, route: true }), scan) : item.rest || null, landed,
     blocks: [...(facts.blocks || [])], controls: facts.controls || [], lock: facts.lock || null, via: item.via || null,
     hidden: facts.hidden, settled: facts.settled,
     tables: facts.tables.map((t) => ({
@@ -209,10 +238,10 @@ function note(scan, item, status) {
 const stems = (name) => (name.toLowerCase().match(/\p{L}{3,}/gu) || []).map((word) => word.replace(/ies$/, "y").replace(/s$/, ""));
 
 /** File one page's facts and queue the links on it. */
-function record(scan, item, facts, context) {
-  learnAccounts(scan, [facts.url, ...facts.links.map((l) => l.href)]);
+function record(scan, item, facts, context = {}) {
+  learnAccounts(scan, [facts.url, ...facts.links.map((l) => l.href)], context);
   scan.opened += 1;
-  learn(scan, facts.links);
+  learn(scan, facts.links, { ...context, item });
   const landed = keyOf(scan, facts.url);
   const key = item.key ? keyOf(scan, item.href) : landed;
   if (!inScope(facts.url, scan.scope)) { skip(scan, "leaves-the-app", { text: item.label, group: item.group }, key); return; }
@@ -250,10 +279,10 @@ function record(scan, item, facts, context) {
 }
 
 /** Add a page the admin opened by hand, for menus that have no address. */
-export function addPage(scan, facts, unsure = () => {}) {
+export function addPage(scan, facts, unsure = () => {}, renamed = () => {}) {
   if (!inScope(facts.url, scan.scope)) throw new Error("This page is on another site.");
   if (facts.login) throw new Error("This is a sign-in page.");
-  learn(scan, facts.links);
+  learn(scan, facts.links, { renamed });
   const key = keyOf(scan, facts.url);
   if (isRecordRoute(key)) throw new Error("This page shows one record. Open the list it came from.");
   scan.queue = scan.queue.filter((item) => item.key !== key);
@@ -302,7 +331,8 @@ function pagesToReopen(scan, recall) {
  * Open what is waiting until nothing is left or something stops the scan.
  * Addresses can hold names, so they are not saved for good. When the browser was
  * closed in between, `from` (or the front page) is opened to find them again.
- * `recall` holds the keys of menu names to show the admin once more.
+ * `recall` holds the keys of menu names to show the admin once more, and
+ * `renamed(from, to)` hears of each key that changes.
  *
  * A page stays in the queue until it is read or given up, so a closed panel loses
  * nothing. `held` marks a page to come back to:
@@ -311,7 +341,7 @@ function pagesToReopen(scan, recall) {
  * - `asked`: it asked for a sign-in or a robot check, also after the person did
  *   that. If the next page reads well, only this page is odd.
  */
-export async function runScan(scan, driver, { onProgress = async () => {}, shouldStop = () => false, unsure = () => {}, from = null, recall = [], limits = {} } = {}) {
+export async function runScan(scan, driver, { onProgress = async () => {}, shouldStop = () => false, unsure = () => {}, renamed = () => {}, from = null, recall = [], limits = {} } = {}) {
   const max = { ...LIMITS, ...limits };
   let refusals = 0;
   const failed = [];
@@ -383,7 +413,7 @@ export async function runScan(scan, driver, { onProgress = async () => {}, shoul
       } else if ([404, 410].includes(facts.status) && !facts.links.length && !facts.tables.length) {
         scan.opened += 1;
         note(scan, item, "error");
-      } else record(scan, item, facts, { unsure, wanted });
+      } else record(scan, item, facts, { unsure, wanted, renamed });
       if (refusals >= max.refusals) stop("refused");
     }
     if (scan.status === "running" && max.pauseMs) await new Promise((resolve) => setTimeout(resolve, max.pauseMs));

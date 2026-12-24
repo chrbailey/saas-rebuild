@@ -358,3 +358,67 @@ test("a menu entry that could be a feature or a customer waits for the admin", a
   assert.ok(visited.includes("/products/gift-cards") && !visited.includes("/products/modifiers"));
   assert.deepEqual(heard, {}, "nothing is asked twice");
 });
+
+const BILLS = ["/list?kind=bills", "Bills"];
+const ORDERS = ["/list?kind=orders", "Orders"];
+const SETTINGS = ["/settings", "Settings"];
+
+test("a page read before its address was understood takes its real place, once", async () => {
+  // Only the settings page shows both entries, so only then is it clear that "kind" tells screens apart.
+  for (const first of [[BILLS, SETTINGS], [SETTINGS, BILLS]]) {
+    const { visited, driver } = app({
+      "/home": facts("/home", { links: nav(...first) }), "/list?kind=bills": facts("/list?kind=bills", { links: main(["/list/rules", "Rules"]) }),
+      "/settings": facts("/settings", { links: [...nav(BILLS, ORDERS, ["/list", "Overview"]), ...main(["/roles", "Roles"])] }),
+    });
+    const scan = await runScan(start(), driver, quick);
+    assert.deepEqual(Object.values(scan.pages).map((p) => `${p.key} ${p.name}`).sort(), ["/home Home", "/list Overview", "/list/rules Rules", "/list?kind=bills Bills", "/list?kind=orders Orders", "/roles Roles", "/settings Settings"]);
+    assert.equal(new Set(visited).size, visited.length, "no page is opened twice");
+    assert.deepEqual(Object.entries(scan.pages).filter(([key, p]) => key !== p.key), []);
+    assert.equal(scan.pages["/list/rules"].via, "/list?kind=bills");
+    assert.deepEqual(scan.within["/list/rules"], ["/list?kind=bills"]);
+    assert.equal(scan.pages["/list?kind=bills"].filtered, null, "the address names the screen, and does not ask for part of a list");
+  }
+});
+
+test("an address that is understood later still asks for part of a list when it does", async () => {
+  const late = ["/list?kind=bills&status=open", "Bills"];
+  const { driver } = app({ "/home": facts("/home", { links: nav(late, SETTINGS) }), "/settings": facts("/settings", { links: nav(late, ORDERS) }) });
+  const scan = await runScan(start(), driver, quick);
+  assert.match(scan.pages["/list?kind=bills"].filtered, /asks for part/);
+});
+
+test("a menu entry that leads to such an address keeps one row", async () => {
+  const { driver } = app({
+    "/home": facts("/home", { links: nav(["/payables", "Bills"], SETTINGS) }), "/payables": facts("/list?kind=bills"),
+    "/settings": facts("/settings", { links: nav(BILLS, ORDERS) }),
+  });
+  const scan = await runScan(start(), driver, quick);
+  assert.equal(scan.pages["/payables"].alias, "/list?kind=bills");
+  assert.deepEqual(Object.values(scan.pages).map((p) => p.name).sort(), ["Bills", "Home", "Orders", "Settings"]);
+});
+
+test("what an address holds is remembered as codes, also when Chrome was closed", async () => {
+  const secret = ["/list?kind=zanzibar", "Bills"];
+  let on = 0;
+  const menu = (...items) => nav(...items).map((link) => ({ ...link, route: link.href.includes("#") }));
+  const pages = { "/home": facts("/home", { links: menu(secret, SETTINGS, ["/web#quillfeather", "Teams"]) }), "/settings": facts("/settings", { links: menu(secret, ORDERS, ["/web#quillfeather", "Teams"], ["/web#roles", "Roles"]) }) };
+  const { driver } = app(pages);
+  const scan = await runScan(start(), driver, { ...quick, shouldStop: () => (on += 1) > 2 });
+  assert.deepEqual(Object.keys(scan.pages), ["/home", "/list"]);
+  assert.doesNotMatch(JSON.stringify({ ...scan, queue: scan.queue.map((item) => ({ ...item, href: null })) }), /zanzibar|quillfeather/);
+  const saved = JSON.parse(JSON.stringify({ ...scan, queue: scan.queue.map((item) => ({ ...item, href: null })) }));
+  const done = await runScan(saved, driver, { ...quick, from: HOST + "/home" });
+  assert.equal(done.status, "done");
+  assert.deepEqual(Object.values(done.pages).map((p) => p.name).sort(), ["Bills", "Home", "Orders", "Roles", "Settings", "Teams"]);
+  assert.ok(done.pages["/list?kind=orders"] && !done.pages["/list"] && !done.pages["/web"]);
+  assert.doesNotMatch(JSON.stringify(done), /zanzibar|quillfeather/);
+});
+
+test("a menu name that waits for the admin follows its page to the new address", async () => {
+  const odd = ["/list?kind=bills", "Zanzibar"];
+  const { driver } = app({ "/home": facts("/home", { links: nav(odd, SETTINGS) }), "/settings": facts("/settings", { links: nav(ORDERS, ["/list?kind=bills", "Zanzibar"]) }) });
+  const names = {};
+  const scan = await runScan(start(), driver, { ...quick, unsure: (key, entry) => { names[key] = entry; }, renamed: (from, to) => { if (names[from]) names[to] = names[from]; delete names[from]; } });
+  assert.deepEqual(Object.keys(names).filter((key) => key.startsWith("/list")), ["/list?kind=bills"], "asked once");
+  assert.ok(scan.pages["/list?kind=bills"] && !scan.pages["/list"]);
+});
