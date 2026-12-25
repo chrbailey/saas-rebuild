@@ -192,6 +192,27 @@ test("every open page shows the real state, and its button does what it says", a
   for (const page of [one, two, panel]) await page.close();
 });
 
+test("the outcome of a button far down the panel is on the screen", async () => {
+  const panel = await run.openPanel();
+  await panel.setViewportSize({ width: 420, height: 500 });
+  await panel.evaluate(({ key, scan }) => chrome.storage.local.clear().then(() => chrome.storage.local.set({ [key]: scan })), { key: `scan:${app.host}`, scan: savedScan() });
+  await panel.reload();
+  const seen = async (selector, text) => {
+    await panel.waitForSelector(`${selector}:has-text("${text}")`);
+    const box = await panel.locator(selector).boundingBox();
+    assert.ok(box.y >= 0 && box.y + box.height <= 500, `"${text}" is at ${box.y}`);
+  };
+  await choose(panel, '[data-do="files"]', ['{"hello": [']);
+  await seen("[role=alert]", "This is not a usage file");
+  await choose(panel, '[data-do="files"]', [JSON.stringify({ type: "saas-rebuild/usage-file", version: 1, app: app.host, code: "aaaaaaaa", role: "Other", from: "2026-12-01", to: "2026-12-02", counted: [{ from: "2026-12-01", to: "2026-12-02" }], screens: {} })]);
+  await seen("[role=status]", "1 file added");
+  await panel.evaluate(() => chrome.storage.local.clear());
+  await panel.reload();
+  await choose(panel, '[data-do="open-setup"]', ['{"hello": [']);
+  await seen("[role=alert]", "This is not a setup file from the usage audit.");
+  await panel.close();
+});
+
 test("two open reports share their answers, and neither loses one", async () => {
   const panel = await run.openPanel();
   const records = [list(9, 9)];

@@ -404,6 +404,58 @@ test("menu entries that cannot be followed are reported", async () => {
   assert.deepEqual(site.audit.confirm, [], "neither part of the app was seen in full");
 });
 
+test("dates of work are read under the names that apps give them", async () => {
+  const old = (head, make = (i) => day(1100 + i)) => table(["No", head], rows(20, (i) => [`N${i}`, make(i)]));
+  const site = await judge([
+    ["Invoices", "/invoices", `<p>20 invoices</p>${old("Issued")}`, "idle"],
+    ["Orders", "/orders", `<p>20 orders</p>${old("Ordered on")}`, "idle"],
+    ["Proposals", "/proposals", `<p>20 proposals</p>${old("Signed")}`, "idle"],
+    ["Contracts", "/contracts", `<p>20 contracts</p>${old("Signed")}`, "used"],
+    ["Payments", "/payments", `<p>20 payments</p>${old("Paid", (i) => day(i))}`, "used"],
+    // The same word can head a column that holds no date.
+    ["Bills", "/bills", `<p>20 bills</p>${table(["No", "Paid", "Created"], rows(20, (i) => [`B${i}`, i % 2 ? "Yes" : "No", day(1100 + i)]))}`, "idle"],
+    ["Quotes", "/quotes", `<p>20 quotes</p>${old("Geprüft")}`, "unknown"],
+  ]);
+  assert.equal(site.scan.pages["/payments"].tables[0].columns[0].newest, new Date().toISOString().slice(0, 10));
+});
+
+test("each entry under a menu heading belongs to that part, however the menu is built", async () => {
+  const parts = [["Sales", ["Quotes", "Orders", "Invoices"]], ["Marketing", ["Campaigns", "Emails"]]];
+  const link = (name) => `<a href="/${name.toLowerCase()}">${name}</a>`;
+  const flat = parts.map(([part, names]) => `<h4>${part}</h4>${names.map(link).join("")}`).join("");
+  const wrapped = parts.map(([part, names]) => `<div><span>${part}</span>${names.map(link).join("")}</div>`).join("");
+  const items = `<ul>${parts.map(([part, names]) => `<li class="title">${part}</li>${names.map((name) => `<li>${link(name)}</li>`).join("")}`).join("")}</ul>`;
+  const want = Object.fromEntries(parts.flatMap(([part, names]) => names.map((name) => [name, part])));
+  await Promise.all([flat, wrapped, items].map(async (inside) => {
+    const nav = `<nav>${link("Home")}${inside}<hr>${link("Reports")}</nav>`;
+    const site = await scanSite(Object.fromEntries(["Home", "Reports", ...Object.keys(want)].map((name) => [`/${name.toLowerCase()}`, `${nav}<h1>${name}</h1>`])));
+    const got = Object.fromEntries(Object.values(site.scan.pages).map((p) => [p.name, p.group]));
+    assert.deepEqual(got, { ...want, Home: "", Reports: "" }, inside);
+  }));
+});
+
+test("an entry after a closed part, or under the app's own name, belongs to no part", async () => {
+  const link = (name) => `<a href="/${name.toLowerCase()}">${name}</a>`;
+  const list = (...names) => `<ul>${names.map((name) => `<li>${link(name)}</li>`).join("")}</ul>`;
+  const menus = [
+    `<h4>Sales</h4>${list("Quotes", "Orders")}${link("Reports")}${link("Visits")}`,
+    `<div><h4>Sales</h4>${link("Quotes")}${link("Orders")}</div><div>${link("Reports")}</div><div>${link("Visits")}</div>`,
+    `<div>127.0.0.1</div>${link("Reports")}${link("Visits")}<h4>Sales</h4>${link("Quotes")}${link("Orders")}`,
+  ];
+  await Promise.all(menus.map(async (inside) => {
+    const site = await scanSite(Object.fromEntries(["Home", "Quotes", "Orders", "Reports", "Visits"].map((name) => [`/${name.toLowerCase()}`, `<nav>${inside}</nav><h1>${name}</h1>`])));
+    const got = Object.fromEntries(Object.values(site.scan.pages).filter((p) => p.name !== "Home").map((p) => [p.name, p.group]));
+    assert.deepEqual(got, { Quotes: "Sales", Orders: "Sales", Reports: "", Visits: "" }, inside);
+  }));
+});
+
+test("everything under a heading for recent things is left alone", async () => {
+  const site = await scanSite({ "/home": `<nav><a href="/home">Home</a><a href="/orders">Orders</a><h4>Recent</h4><a href="/people/ottoline-vex">Ottoline Vex</a><a href="/people/perpetua-quill">Perpetua Quill</a></nav>`, "/orders": "<h1>Orders</h1>" });
+  assert.deepEqual(site.asked.filter((url) => url.includes("people")), []);
+  assert.deepEqual(site.names, {});
+  assert.doesNotMatch(JSON.stringify(site.scan), /ottoline|perpetua/i);
+});
+
 test("ordinary empty pages are still recognised", () => judge([
   ["Invoices", "/invoices", `<p>No invoices yet</p><ul class="pager"><li class="active"><span>1</span></li></ul>`, "idle"],
   ["Quotes", "/quotes", `<div>14 days left in your trial</div><p>No quotes yet</p><p>Page 1 of 1</p>`, "idle"],

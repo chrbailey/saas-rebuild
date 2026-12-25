@@ -280,8 +280,9 @@ const actions = {
   async "open-setup"() {
     const [text] = await pickFiles();
     if (!text) return;
-    const { app } = JSON.parse(text.startsWith("{") ? text : "{}");
-    const domain = await registrable(String(app?.host || ""));
+    let host = "";
+    try { host = String(JSON.parse(text).app?.host || ""); } catch { /* readSetup says what is wrong */ }
+    const domain = await registrable(host);
     setup = readSetup(text, new Date().toISOString(), () => domain);
   },
   async agree() {
@@ -323,6 +324,8 @@ view.addEventListener("click", async (event) => {
   sure = first ? name : "";
   try { if (!first) await actions[name](); } catch (error) { problem = error?.message || String(error); }
   await draw();
+  // The outcome is told at the top, and the button can be far below it.
+  if (problem || note) scrollTo(0, 0);
 });
 
 async function refresh() {

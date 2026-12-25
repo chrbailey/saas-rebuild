@@ -12,6 +12,8 @@ load it from a folder:
 1. Download this repository (**Code**, then **Download ZIP**) and unzip it.
 2. Open `chrome://extensions` and turn on **Developer mode**.
 3. Click **Load unpacked** and choose the `extension` folder.
+4. Click the puzzle piece at the top right of Chrome, then the pin beside
+   **SaaS Usage Audit**. Its icon now stays in the toolbar.
 
 ## Run an audit
 
@@ -96,8 +98,9 @@ the two versions on generated cases.
 - **Not yet known:** everything else. Examples are a board of cards, a list with a
   filter or a control the scan does not recognise, a screen that waits for a
   search, a queue that can be empty because the work is done, a list that does not
-  say how long it is, a page that did not load fully, a row with no date, or a
-  date the scan cannot read. Being set up is not proof of use, and a few quiet
+  say how long it is, a page that did not load fully, a row with no date, a
+  date the scan cannot read, or a list of work that shows only old dates under a
+  heading the scan does not know. Being set up is not proof of use, and a few quiet
   weeks are not proof of the opposite.
 
 The report says that a person never signed in only when the app itself says

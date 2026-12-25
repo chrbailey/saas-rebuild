@@ -60,12 +60,20 @@ export async function extractPage(options = {}) {
   const ROW = "tbody tr,[role=row],[role=listitem] article,[role=gridcell]";
   const RECENTS = /\b(recent|recently|favou?rites?|pinned|starred|bookmarks?|last viewed|jump back|continue where)\b/i;
 
+  /** Menu entries side by side share the heading above the first of them. A closed list of entries is not one entry. */
+  function above(node) {
+    const entry = (el) => el.localName === node.localName && (el.matches("a[href]") || el.querySelectorAll("a[href]").length === 1);
+    let before = node.previousElementSibling;
+    for (let n = 0; before && n < 60 && entry(before); n += 1) before = before.previousElementSibling;
+    // A plain button between two entries is an entry too, not a heading.
+    return before && before !== node.previousElementSibling && before.matches("button:not([aria-expanded]),[role=button]:not([aria-expanded])") ? null : before;
+  }
   /** The heading a menu entry sits under: "Sales" for Sales > Invoices. */
-  function group(el) {
+  function group(el, nav) {
     for (let node = el, n = 0; node && n < 6 && !node.matches("nav,aside,header,body"); node = up(node), n += 1) {
       const named = node !== el && node.getAttribute("aria-label");
       if (named) return clean(named, 40);
-      const heading = node.previousElementSibling;
+      const heading = nav ? above(node) : node.previousElementSibling;
       if (heading && !heading.matches("a[href]") && !heading.querySelector("a[href],input,table")) {
         const text = label(heading);
         if (text && text.length <= 40) return text;
@@ -83,7 +91,7 @@ export async function extractPage(options = {}) {
   for (const a of all("a[href],area[href]")) {
     if (closest(a, ROW)) { rowLinks += 1; continue; }
     const nav = Boolean(closest(a, NAV));
-    const heading = group(a);
+    const heading = group(a, nav);
     if (RECENTS.test(heading)) { recentLinks += 1; continue; }
     if (/^\s*(#!?|javascript:.*)?\s*$/i.test(a.getAttribute("href"))) {
       // "Sales" above its own submenu only folds it. "Pay runs" on its own opens a screen.
@@ -167,6 +175,9 @@ export async function extractPage(options = {}) {
   const ACTIVITY = /\b(created|added|modified|updated|date|submitted|completed|closed|received|posted|activity|sent|entered|opened|last)\b/i;
   // "Last viewed" is what the signed-in person looked at, not what the company does.
   const NOT_ACTIVITY = /\b(last (viewed|opened|visited)|recently viewed|due|expir\w*|renew\w*|start|end|next|birth\w*|target|scheduled|close date|deadline|valid)\b/i;
+  // Words that head a date of work in some apps, and an amount or a yes in others.
+  // They count only when the column holds dates.
+  const PERHAPS = /\b(issued|ordered|placed|signed|paid|invoiced|billed|booked|shipped|delivered|dispatched|published|approved|raised|logged|requested|processed|performed|resolved|finished|uploaded|filed|recorded)\b/i;
   // Whose name or what comment, not when. "Last viewed by me" is one person's own history.
   const NOT_WHEN = /\b(by|name|note|notes|comment|reason|message|status|method|type|number|no|id)\b/i;
   const USED = /\b(last (used|run|ran|sent|login|log in|logged in|signed in|sign[- ]?in|active|activity|seen|executed|enrolled|submitted))\b/i;
@@ -208,7 +219,9 @@ export async function extractPage(options = {}) {
     headers.forEach((header, i) => {
       const lastUsed = USED.test(header) && !NOT_WHEN.test(header);
       const tally = TALLY.test(header.replace(/[^\w# ]/g, "").trim());
-      const activity = lastUsed || (ACTIVITY.test(header) && !NOT_ACTIVITY.test(header) && !NOT_WHEN.test(header));
+      const when = !NOT_ACTIVITY.test(header) && !NOT_WHEN.test(header);
+      const sure = lastUsed || (ACTIVITY.test(header) && when);
+      const activity = sure || (PERHAPS.test(header) && when);
       if (!activity && !tally) return;
       const texts = rows.map((row) => textOf(cellsOf(row)[i])).map((t) => (SHORT_AGO.test(t) ? `${t} ago` : t));
       if (tally) {
@@ -222,6 +235,7 @@ export async function extractPage(options = {}) {
       const read = texts.map((t) => readDate(t, dayFirst));
       const past = (d) => d !== null && d <= now + DAY;
       const dates = read.filter(past);
+      if (!sure && !dates.length) return;
       // "05/11" can be May or November. The later reading keeps a list from looking older than it is.
       const swapped = parts.length && !told ? texts.map((t) => readDate(t, !dayFirst)) : [];
       const latest = read.map((d, n) => Math.max(...[d, swapped[n] ?? null].filter(past))).filter(Number.isFinite);

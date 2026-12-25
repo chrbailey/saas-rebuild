@@ -52,6 +52,12 @@ export async function openScanTab(scope, { patienceMs = 20000, tabId = null } = 
   return {
     id: tab.id,
     async visit(url) {
+      const facts = await this.look(url).catch(() => null);
+      // A tab that is closed while it is read did not fail to load: the page still has to be read.
+      if (!facts) await here();
+      return facts;
+    },
+    async look(url) {
       // Two addresses that differ only after "#" would not reload, and the old
       // screen could be read as the new one.
       const before = (await here()).url || "";
