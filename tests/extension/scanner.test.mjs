@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { buildAudit } from "../../extension/lib/evidence.js";
+import { renderReport } from "../../extension/lib/report-view.js";
 import { addPage, createScan, runScan, settleName } from "../../extension/lib/scanner.js";
 
 const HOST = "https://app.example.com";
@@ -446,4 +448,45 @@ test("a menu name that waits for the admin follows its page to the new address",
   const scan = await runScan(start(), driver, { ...quick, unsure: (key, entry) => { names[key] = entry; }, renamed: (from, to) => { if (names[from]) names[to] = names[from]; delete names[from]; } });
   assert.deepEqual(Object.keys(names).filter((key) => key.startsWith("/list")), ["/list?kind=bills"], "asked once");
   assert.ok(scan.pages["/list?kind=bills"] && !scan.pages["/list"]);
+});
+
+// ---- an SAP Fiori launchpad: one address, and each app is named after "#"
+const FLP = "/sap/bc/ui2/flp";
+const tiles = (...items) => items.map(([to, text, group = ""]) => ({ href: HOST + (to.startsWith("#") ? FLP + to : to), text, group, area: "nav", tile: true, ...(to.startsWith("#") ? { app: true, route: true } : {}) }));
+const flp = (home, others = {}) => app({ [`${FLP}#Shell-home`]: facts(`${FLP}#Shell-home`, { launchpad: true, links: home }), ...Object.fromEntries(Object.entries(others).map(([hash, links]) => [FLP + hash, facts(FLP + hash, { launchpad: true, links })])) });
+const onFlp = (hash = "#Shell-home") => start({ startUrl: HOST + FLP + hash });
+const reportOf = (scan) => renderReport({ scan, audit: buildAudit({ scan, answers: {} }) });
+
+test("each closed tile is named, also when several share an address and a group", async () => {
+  const codes = { ME21N: "Create Purchase Order", MIRO: "Create Supplier Invoice", ME31K: "Create Contract" };
+  const scan = await runScan(onFlp(), flp(tiles(...Object.entries(codes).map(([code, name]) => [`#Shell-startGUI?sap-ui2-tcode=${code}`, name, "Purchasing"]))).driver, quick);
+  assert.deepEqual(scan.skipped["opens-a-form"].map((item) => item.label), ["Create purchase order", "Create supplier invoice", "Create contract"]);
+});
+
+test("a scan that starts inside an app finds the tiles, also when the app links to another app", async () => {
+  const help = tiles(["#Help-show", "Help"]);
+  const { visited, driver } = flp(tiles(["#PurchaseOrder-manage", "Manage Purchase Orders"], ["#SalesOrder-manage", "Manage Sales Orders"]), { "#PurchaseOrder-manage": help, "#Help-show": help });
+  await runScan(onFlp("#PurchaseOrder-manage"), driver, quick);
+  assert.ok(visited.includes(`${FLP}#SalesOrder-manage`), visited.join());
+});
+
+test("two tiles that differ only in a view are both in the report", async () => {
+  const scan = await runScan(onFlp(), flp(tiles(...["", "?View=late", "?tab=open"].map((query, i) => [`#PurchaseOrder-manage${query}`, ["Manage Purchase Orders", "Late Purchase Orders", "Open Purchase Orders"][i], "Purchasing"]))).driver, quick);
+  assert.deepEqual(buildAudit({ scan, answers: {} }).rows.filter((r) => r.type !== "home").map((r) => r.name), ["Manage Purchase Orders", "Late Purchase Orders", "Open Purchase Orders"]);
+});
+
+test("every tile that opens an app of another tile is named", async () => {
+  const home = tiles(["#Budget-plan", "Plan Budgets"], ["#Budget-plan&/Approvals", "Approvals"], ["#Leave-plan", "Plan Leave"], ["#Leave-plan&/Approvals", "Approvals"], ["#Budget-plan", "Plan Budgets", "Favorites"]);
+  const scan = await runScan(onFlp(), flp(home, { "#Leave-plan": home }).driver, quick);
+  const said = reportOf(scan).match(/These tiles open an app.*?\./)?.[0] || "";
+  assert.deepEqual(said.match(/“[^”]+” opens “[^”]+”/g), ["“Approvals” opens “Plan Budgets”", "“Approvals” opens “Plan Leave”"], said);
+});
+
+test("a name the admin has confirmed is no second tile", async () => {
+  const home = tiles(["#SalesOrder-manage", "Zanzibar Orders"], ["#CostCenter-manage", "Manage Cost Centers"]);
+  const { driver } = flp(home, { "#CostCenter-manage": home });
+  const scan = await runScan(onFlp(), driver, { limits: { pauseMs: 0, pages: 2 } });
+  settleName(scan, `${FLP}#/sales-order-manage`, { label: "Zanzibar Orders" });
+  await runScan(scan, driver, quick);
+  assert.deepEqual(scan.twins, []);
 });

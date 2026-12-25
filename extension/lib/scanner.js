@@ -1,7 +1,7 @@
 // The scan: which page to open next, what to keep from it, and when to stop.
 // The driver opens and reads pages; everything else here is plain data.
-import { accountIds, inScope, isRecordRoute, laterKey, learnParams, linkRisk, otherWorkspace, restOf, screenKey, stillAsks } from "./routes.js";
-import { NO_NAME, classifyRoute, nameFromKey, readsLikeAFeature, screenName, tidy } from "./classify.js";
+import { accountIds, inScope, isApp, isRecordRoute, laterKey, learnParams, linkRisk, otherWorkspace, restOf, screenKey, stillAsks } from "./routes.js";
+import { NO_NAME, kindOf, nameFromKey, readsLikeAFeature, screenName, tidy } from "./classify.js";
 import { safeLabel, safePath } from "./words.js";
 
 const LIMITS = { pages: 150, perParent: 25, pauseMs: 400, refusals: 2, errors: 3 };
@@ -18,12 +18,16 @@ export function createScan({ startUrl, scope, since = null, now = new Date().toI
     asked: {},  // menu entries that could be a feature or a customer
     checked: [], // menu entries the admin has said yes or no to
     lost: {},   // links that could not be found again after Chrome was closed
+    twins: [],  // tiles of a launchpad that open an app another tile opens too
   };
 }
 
-function cleanUrl({ href, route = false }) {
+function cleanUrl(scan, { href, route = false }) {
   const u = new URL(href);
-  if ((!/^#!?\//.test(u.hash) && !route) || SECRET_PARAM.test(u.hash)) u.hash = "";
+  if (!/^#!?\//.test(u.hash) && !route) u.hash = "";
+  // "#Authorization-manage" is an app. Only what follows its name can hold a secret.
+  else if (isApp(href, scan)) u.hash = u.hash.replace(/([?&])([^=&?/]+)=[^&]*/g, (all, mark, name) => (SECRET_PARAM.test(name) ? mark : all));
+  else if (SECRET_PARAM.test(u.hash)) u.hash = "";
   for (const name of [...u.searchParams.keys()]) if (SECRET_PARAM.test(name)) u.searchParams.delete(name);
   return u.href;
 }
@@ -31,7 +35,7 @@ function cleanUrl({ href, route = false }) {
 function skip(scan, reason, link, key, page = null) {
   const list = (scan.skipped[reason] ||= []);
   const item = { label: safeLabel(link.text) || nameFromKey(key), path: safePath(key), group: groupName(link.group) || moduleOf(scan, page) };
-  if (list.length < 400 && !list.some((known) => known.path === item.path && known.group === item.group)) list.push(item);
+  if (list.length < 400 && !list.some((known) => known.path === item.path && known.group === item.group && (!link.tile || known.label === item.label))) list.push(item);
 }
 
 /** Links left closed, each once, however many parts of the app show them. */
@@ -46,13 +50,13 @@ function moduleOf(scan, page) {
 const keyOf = (scan, href) => screenKey(href, scan);
 const lastPart = (key) => key.split("?")[0].split(/[/#]/).pop();
 const parentOf = (key) => key.split("?")[0].replace(/[/#][^/#]*$/, "");
-const underRecords = (key) => classifyRoute("", parentOf(key)).type === "data";
+const underRecords = (scan, key) => kindOf("", parentOf(key), scan.params).type === "data";
 const groupName = (text) => (readsLikeAFeature(text) ? text : "");
 
 /** The name a link gives its screen. "/projects/zanzibar" could be a client, whatever the label says. */
-function linkName(link, key) {
+function linkName(scan, link, key) {
   if (link.area !== "nav") return safeLabel(link.text);
-  return lastPart(key).startsWith("~") && underRecords(key) ? NO_NAME : screenName(link.text, key);
+  return lastPart(key).startsWith("~") && underRecords(scan, key) ? NO_NAME : screenName(link.text, key);
 }
 
 /** A name for a screen. Menu labels are kept when they read like a feature; page headings must be all listed words. */
@@ -73,6 +77,7 @@ function nameOf(item, title, key) {
  */
 function learn(scan, links, { item = null, wanted = null, renamed = () => {} } = {}) {
   const params = learnParams(links.filter((link) => inScope(link.href, scan.scope)), new Set(scan.accounts), scan.params, scan.scope);
+  scan.twins ||= []; // a scan saved by an older version has none
   if (JSON.stringify(params) === JSON.stringify(scan.params)) return;
   scan.params = params;
   const moved = new Map();
@@ -92,6 +97,7 @@ function learn(scan, links, { item = null, wanted = null, renamed = () => {} } =
   for (const map of ["children", "within"]) scan[map] = rekey(scan[map]);
   for (const key of Object.keys(scan.within)) scan.within[key] = all(scan.within[key]);
   for (const entry of [...Object.values(scan.pages), ...Object.values(scan.asked), ...scan.queue, item]) if (entry?.via) entry.via = now(entry.via);
+  for (const twin of scan.twins) twin.key = now(twin.key);
   scan.seen = all(scan.seen);
   scan.checked = all(scan.checked);
   const keys = new Set();
@@ -140,7 +146,7 @@ function takeLinks(scan, links, page, { unsure, wanted = new Set() }) {
     if (isRecordRoute(key)) return true;
     if (!lastPart(key).startsWith("~")) return false;
     const siblings = alike.get(parentOf(key));
-    return area === "nav" ? underRecords(key) && siblings > 1 : underRecords(key) || (siblings > 2 && page?.type === "other" && parentOf(key) === page.key.split("?")[0]);
+    return area === "nav" ? underRecords(scan, key) && siblings > 1 : underRecords(scan, key) || (siblings > 2 && page?.type === "other" && parentOf(key) === page.key.split("?")[0]);
   };
   const here = page?.key || "/";
   for (const link of links) {
@@ -165,7 +171,7 @@ function takeLinks(scan, links, page, { unsure, wanted = new Set() }) {
       if (menu && !isRecordRoute(key) && tidy(link.text) && alike.get(parentOf(key)) <= 12) {
         if (seen.has(key) || scan.checked.includes(key)) continue;
         scan.asked[key] ||= { group, via: here };
-        unsure(key, { label: tidy(link.text), href: cleanUrl(link), group });
+        unsure(key, { label: tidy(link.text), href: cleanUrl(scan, link), group });
       } else scan.recordLinks += 1;
       continue;
     }
@@ -173,19 +179,22 @@ function takeLinks(scan, links, page, { unsure, wanted = new Set() }) {
       const parents = (scan.within[key] ||= []);
       if (parents.length < 8 && !parents.includes(here)) parents.push(here);
     }
-    const name = linkName(link, key);
+    const name = linkName(scan, link, key);
     if (menu && tidy(link.text) && name !== tidy(link.text) && !scan.checked.includes(key)) unsure(key, { label: tidy(link.text) });
     if (wanted.has(key)) {
       wanted.delete(key);
-      again.push({ href: cleanUrl(link), key, label: "", group: "", area: "again" });
+      again.push({ href: cleanUrl(scan, link), key, label: "", group: "", area: "again" });
     }
     if (seen.has(key)) {
       const queued = scan.queue.find((item) => item.key === key && item.area !== "again");
-      if (queued && !queued.href) queued.href = cleanUrl(link);
+      if (queued && !queued.href) queued.href = cleanUrl(scan, link);
       if (queued && queued.area !== "nav" && menu) Object.assign(queued, { label: name, group, area: "nav" });
       // The page was open before its menu entry was seen, such as the first page.
       const opened = scan.pages[key];
-      if (opened && menu && !opened.menu) Object.assign(opened, { menu: true, group }, name === NO_NAME ? {} : { name, ...classifyRoute(name, key) });
+      if (opened && menu && !opened.menu) Object.assign(opened, { menu: true, group }, name === NO_NAME ? {} : { name, ...kindOf(name, key, scan.params) });
+      // Two tiles can open one app at two places inside it. The second one is no screen of its own.
+      const first = (queued || nav.find((item) => item.key === key))?.label || (opened?.menu && opened.name);
+      if ((link.app || link.tile) && menu && first && first !== name && name === tidy(link.text) && opened?.type !== "home" && !scan.twins.some((twin) => twin.label === name && twin.key === key)) scan.twins.push({ label: name, key });
       continue;
     }
     if (!menu) {
@@ -198,7 +207,7 @@ function takeLinks(scan, links, page, { unsure, wanted = new Set() }) {
     }
     delete scan.over[key];
     seen.add(key);
-    (menu ? nav : rest).push({ href: cleanUrl(link), key, label: name, group, area: link.area, via: here, rest: restOf(cleanUrl(link), scan) });
+    (menu ? nav : rest).push({ href: cleanUrl(scan, link), key, label: name, group, area: link.area, via: here, rest: restOf(cleanUrl(scan, link), scan) });
   }
   scan.seen = [...seen];
   const firstRest = scan.queue.findIndex((item) => item.area !== "nav");
@@ -214,12 +223,12 @@ const BLANK = { title: "", actions: [], tables: [], seats: [], fields: 0, switch
 
 function pageFrom(scan, item, facts, key) {
   const name = nameOf(item, facts.title, key);
-  const landed = facts.url ? restOf(cleanUrl({ href: facts.url, route: true }), scan) : null;
+  const landed = facts.url ? restOf(cleanUrl(scan, { href: facts.url, route: true }), scan) : null;
   return {
-    key, name, group: item.group || "", ...classifyRoute(name === NO_NAME ? "" : name, key), status: "opened",
+    key, name, group: item.group || "", ...kindOf(name === NO_NAME ? "" : name, key, scan.params), status: "opened",
     alias: null, menu: item.area === "nav" && Boolean(item.label), title: safeLabel(facts.title), actions: [...new Set(facts.actions.map(safeLabel))].filter((a) => a && a !== "…").slice(0, 20),
     fields: facts.fields, switches: facts.switches, rowLinks: facts.rowLinks, empty: facts.empty, ever: Boolean(facts.ever), failed: Boolean(facts.failed), background: facts.background || [], content: Boolean(facts.content), seats: facts.seats,
-    filtered: facts.filtered || (stillAsks(landed, scan.params) ? ASKS : null), rest: item.href ? restOf(cleanUrl({ href: item.href, route: true }), scan) : item.rest || null, landed,
+    filtered: facts.filtered || (stillAsks(landed, scan.params) ? ASKS : null), rest: item.href ? restOf(cleanUrl(scan, { href: item.href, route: true }), scan) : item.rest || null, landed,
     blocks: [...(facts.blocks || [])], controls: facts.controls || [], lock: facts.lock || null, via: item.via || null,
     readAt: facts.at || null, hidden: facts.hidden, settled: facts.settled,
     tables: facts.tables.map((t) => ({
@@ -237,11 +246,22 @@ function note(scan, item, status) {
 
 const stems = (name) => (name.toLowerCase().match(/\p{L}{3,}/gu) || []).map((word) => word.replace(/ies$/, "y").replace(/s$/, ""));
 
+/** The links of a page. An app on an SAP launchpad shows no way back to the tiles, but they have a fixed address. */
+function linksOf(facts) {
+  const home = new URL(facts.url);
+  // An app can link to another app, and so can say nothing of the tiles.
+  const inside = /^#(?!Shell-home\b|Launchpad-openFLPPage\b)[A-Za-z_]\w*-/i.test(home.hash);
+  if (!facts.launchpad || facts.links.some((link) => link.app && (!inside || /#Shell-home\b/i.test(link.href)))) return facts.links;
+  home.hash = "Shell-home";
+  return [...facts.links, { href: home.href, text: "Home", area: "nav", group: "", route: true, app: true }];
+}
+
 /** File one page's facts and queue the links on it. */
 function record(scan, item, facts, context = {}) {
+  const links = linksOf(facts);
   learnAccounts(scan, [facts.url, ...facts.links.map((l) => l.href)], context);
   scan.opened += 1;
-  learn(scan, facts.links, { ...context, item });
+  learn(scan, links, { ...context, item });
   const landed = keyOf(scan, facts.url);
   const key = item.key ? keyOf(scan, item.href) : landed;
   if (!inScope(facts.url, scan.scope)) { skip(scan, "leaves-the-app", { text: item.label, group: item.group }, key); return; }
@@ -254,7 +274,7 @@ function record(scan, item, facts, context = {}) {
       // A menu entry with another name is a feature the scan could not see, so it is listed.
       const goal = target.name || target.label;
       const same = stems(item.label || "").some((word) => stems(goal).includes(word));
-      if (item.area === "nav" && item.label && !same && classifyRoute(item.label, key).type !== "home") {
+      if (item.area === "nav" && item.label && !same && kindOf(item.label, key, scan.params).type !== "home") {
         note(scan, { ...item, key }, "elsewhere");
         scan.pages[key].opens = goal;
       }
@@ -272,18 +292,20 @@ function record(scan, item, facts, context = {}) {
     if (before && !item.label) for (const part of ["name", "group", "menu", "type", "kind", "via"]) page[part] = before[part];
     scan.pages[key] = page;
   }
-  const shut = facts.unopened.map(safeLabel).map((label) => (label && !label.includes("…") ? label : OTHER_MENU));
-  scan.unopened = [...new Set([...scan.unopened, ...shut])].sort((a, b) => (a === OTHER_MENU) - (b === OTHER_MENU)).slice(0, 60);
+  const known = (labels = []) => labels.map(safeLabel).map((label) => (label && !label.includes("…") ? label : OTHER_MENU));
+  // A tab of a launchpad counts as opened once its tiles were on the screen.
+  scan.shown = [...new Set([...(scan.shown || []), ...known(facts.shown)])].filter((label) => label !== OTHER_MENU).slice(0, 200);
+  scan.unopened = [...new Set([...scan.unopened, ...known(facts.unopened)])].filter((label) => !scan.shown.includes(label)).sort((a, b) => (a === OTHER_MENU) - (b === OTHER_MENU)).slice(0, 200);
   scan.partGroups = [...new Set([...scan.partGroups, ...(facts.partGroups || []).map(groupName)])].filter(Boolean);
   scan.recentLinks = Math.max(scan.recentLinks || 0, facts.recentLinks || 0);
-  takeLinks(scan, facts.links, page, context);
+  takeLinks(scan, links, page, context);
 }
 
 /** Add a page the admin opened by hand, for menus that have no address. */
 export function addPage(scan, facts, unsure = () => {}, renamed = () => {}) {
   if (!inScope(facts.url, scan.scope)) throw new Error("This page is on another site.");
   if (facts.login) throw new Error("This is a sign-in page.");
-  learn(scan, facts.links, { renamed });
+  learn(scan, linksOf(facts), { renamed });
   const key = keyOf(scan, facts.url);
   if (isRecordRoute(key)) throw new Error("This page shows one record. Open the list it came from.");
   scan.queue = scan.queue.filter((item) => item.key !== key);
@@ -304,7 +326,7 @@ export function settleName(scan, key, { label = null, href = null, group = "" } 
   delete scan.asked[key];
   if (!label) return;
   const page = scan.pages[key];
-  if (page) Object.assign(page, { name: label, menu: true, ...classifyRoute(label, key) });
+  if (page) Object.assign(page, { name: label, menu: true, ...kindOf(label, key, scan.params) });
   for (const item of scan.queue) if (item.key === key) item.label = label;
   if (asked && href && !page && !scan.seen.includes(key)) {
     scan.seen.push(key);

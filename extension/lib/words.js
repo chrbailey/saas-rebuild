@@ -68,6 +68,9 @@ listing livechat mailchimp mrp nps nurture objects odata okr onsite ons ooo page
 punch qa quotes r o rfi rfp rfq rma roadmap roadmaps saml scim sdr seo sku slack sow sprint stocktake stripe subcontractor submittal takeoff
 timecard timecards timer tms tooltip triage txn uom utm vat voucher vpn whiteboard whatsapp wiki wip wms workbench zapier
 todo todos dos ups capture snooze
+movement output reprocess analyzer coverage maintain turnover slow non predictive commitment overhead wbs sheet sheets
+substitution incoterm incoterms aging outstanding declaration handling inquiry
+sap fiori launchpad fiorilaunchpad flp bc ui ui2 ui5 ushell
 salesforce hubspot netsuite quickbooks xero shopify zendesk jira asana notion airtable outlook teams zoom gmail microsoft office docusign dropbox
 `;
 
@@ -85,20 +88,25 @@ export function knownWord(raw) {
   return null;
 }
 
+// "G/L" is the general ledger, and "A/P" what a company has to pay. "Plant" and "Media" alone
+// can be a customer, so they pass only within a term that SAP uses.
+export const TERMS = /\b(G\/L|A\/[RP]|P&L|in-plant|plant maintenance|physical inventory|payment media|fields and logic|wbs elements?)(?![\p{L}])/giu;
+
 const MAX_WORDS = 8;
 
 /** Rebuild a button label from listed words; every other run becomes "…". */
 export function safeLabel(text) {
   const out = [];
   let known = 0;
+  const terms = new Set((String(text ?? "").match(TERMS) || []).flatMap((term) => [term, ...term.split(/[\s-]/)]).map((word) => word.toLowerCase()));
   for (const chunk of String(text ?? "").slice(0, 400).split(/\s+/)) {
     // Letters around punctuation stay one unit, so "jane.q@acme.test" is one
     // unknown word and never contributes a listed fragment.
     const bare = chunk.replace(/^[^\p{L}\p{N}$€£@#]+|[^\p{L}\p{N}]+$/gu, "");
     if (!bare) continue;
-    const parts = /^[A-Za-z]+(?:[/-][A-Za-z]+)*$/.test(bare) ? bare.split(/[/-]/) : [bare];
+    const parts = terms.has(bare.toLowerCase()) ? [bare] : /^[A-Za-z]+(?:[/-][A-Za-z]+)*$/.test(bare) ? bare.split(/[/-]/) : [bare];
     for (const part of parts) {
-      const word = knownWord(part);
+      const word = knownWord(part) || (terms.has(part.toLowerCase()) && (/[/&]/.test(part) ? part.toUpperCase() : part.toLowerCase()));
       if (word) {
         known += 1;
         out.push(ACRONYMS.has(word) ? word.toUpperCase() : word);

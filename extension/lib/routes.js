@@ -116,6 +116,21 @@ export function accountIds(urls) {
 
 const VIEW_PARAMS = new Set(["view", "tab", "section", "type", "module", "report"]);
 const OWNER_ID = /^(account|org|organization|tenant|portal|workspace|company|realm|client|user|session|menu|action|module|view|screen|page)_?id$/i;
+/**
+ * An app on an SAP Fiori launchpad: "#PurchaseOrder-manage?Plant=10&/Items('7')" names the
+ * app, what it starts with, and a place inside it. The place holds records and saved
+ * filters, so it is left out of the key, and all of an app is one screen. Other apps have
+ * addresses that look the same, so this is asked only where a launchpad was seen.
+ */
+function intentOf(u) {
+  const m = u.hash.match(/^#([A-Za-z_]\w*-[A-Za-z_][\w-]*)(?:~[^?&]*)?(\?.*?|&(?!\/).*?)?(?:&\/(.*))?$/);
+  const words = (text) => text.replace(/([a-z\d])([A-Z])/g, "$1-$2").replace(/([A-Z])([A-Z][a-z])/g, "$1-$2");
+  return m && { app: words(m[1]), action: words(m[1].slice(m[1].indexOf("-") + 1)), params: new URLSearchParams(m[2] || ""), inside: m[3] || "" };
+}
+/** In `params`, the mark of an address that is a launchpad. */
+const APP = "#app";
+/** The launchpad's own pages with the tiles. */
+const isHome = (intent) => /^(shell-home|launchpad-open-?flp-?page)$/i.test(intent.app);
 // "#menu_id=98&action=132" names a screen just as "?action=132" does.
 const hashQuery = (u) => (/^#!?[\w.-]+=/.test(u.hash) ? new URLSearchParams(u.hash.replace(/^#!?/, "")) : []);
 const paramsOf = (u) => [...u.searchParams, ...hashQuery(u)];
@@ -131,9 +146,16 @@ function pathKey(path, accounts) {
 
 const SCREEN_ID = /^(menu|action|module|view|screen|page)_?id$/i;
 // Filters, sorting, paging, people, and bookkeeping never make a new screen.
-const SAME_SCREEN = /^(status|state|sort.*|order|order_?by|dir|direction|filters?|q|query|search|date.*|from|to|since|until|period|range|lang.*|locale|theme|page_?(no|num|number|size)|per_?page|limit|offset|cursor|start|ref|referrer|source|src|whence|sc|ts?|v|utm_.*|return.*|redirect.*|next|back|continue|owner|assignee|user|email|contact|customer|.*(token|secret|session|csrf|xsrf|auth|signature|key))$/i;
+const SAME_SCREEN = /^(status|state|sort.*|order|order_?by|dir|direction|filters?|q|query|search|date.*|sap-.*|from|to|since|until|period|range|lang.*|locale|theme|page_?(no|num|number|size)|per_?page|limit|offset|cursor|start|ref|referrer|source|src|whence|sc|ts?|v|utm_.*|return.*|redirect.*|next|back|continue|owner|assignee|user|email|contact|customer|.*(token|secret|session|csrf|xsrf|auth|signature|key))$/i;
+/** Every classic transaction of SAP has the same address, with another "?~transaction=VA05". */
+export const TRANSACTION = "~transaction";
 /** Could this parameter tell screens apart, once a menu shows two entries that differ in it? */
-const canTell = (name) => /^[a-z][\w.-]{0,39}$/.test(name) && !SAME_SCREEN.test(name) && (!/^([a-z]+_?)?id$/.test(name) || SCREEN_ID.test(name));
+const canTell = (name) => name === TRANSACTION || /^[a-z][\w.-]{0,39}$/.test(name) && !SAME_SCREEN.test(name) && (!/^([a-z]+_?)?id$/.test(name) || SCREEN_ID.test(name));
+/**
+ * The same for what a tile of a launchpad starts with. "Late orders" can be the orders app with
+ * ?Status=late, and every classic transaction is one app with another ?sap-ui2-tcode.
+ */
+const tileCanTell = (name) => /^[a-z][\w.-]{0,39}$/.test(name) && (/^sap-ui2-(tcode|wd-appl)$/.test(name) || !/^sap-|token|secret|session|csrf|xsrf|auth|signature/.test(name));
 
 /**
  * The parts of a key: where it is, what tells it apart, and what could do so but
@@ -154,6 +176,22 @@ function readRoute(url, accounts, params, scope) {
   const told = params[at] || [];
   const kept = [];
   const left = {};
+  const text = (value) => value.toLowerCase().replace(/[^\p{L}\p{N}_-]+/gu, "-");
+  if (told.includes(APP)) {
+    // The address before "#" is that of the launchpad itself, so its own parameters name no screen.
+    const intent = intentOf(u);
+    if (!intent || isHome(intent)) return { at, path: full(key), kept, left, query: [] };
+    // A company can put a number in the name of its own app: "#ZBonus4711-run" is no record.
+    key += "#/" + intent.app.toLowerCase();
+    for (const [raw, value] of intent.params) {
+      const name = raw.toLowerCase();
+      if (!value || value.length > 80 || !tileCanTell(name)) continue;
+      // Two tiles can open one app with two numbers, and a number can be that of a record.
+      const part = `${name}=${/\d/.test(value) ? code(text(value)) : text(value)}`;
+      if (told.includes(name)) kept.push(part); else left[name] = part;
+    }
+    return { at, path: full(key), kept, left, query: [...intent.params] };
+  }
   // "/app#invoices" is a screen only where the menu itself uses such addresses.
   if (plainHash(u)) {
     const part = "#" + pathKey(plainHash(u), accounts);
@@ -162,7 +200,7 @@ function readRoute(url, accounts, params, scope) {
   let record = false;
   for (const [raw, value] of paramsOf(u)) {
     const name = raw.toLowerCase();
-    const part = `${name}=${value.toLowerCase().replace(/[^\p{L}\p{N}_-]+/gu, "-")}`;
+    const part = `${name}=${text(value)}`;
     const short = value && value.length <= 80;
     if (name === "rectype" && /^\d{1,6}$/.test(value)) kept.push(`rectype=${value}`);
     else if (VIEW_PARAMS.has(name) && /^[a-z][a-z_-]{1,30}$/i.test(value)) kept.push(`${name}=${value.toLowerCase()}`);
@@ -191,20 +229,25 @@ export const screenKey = (url, { accounts = [], params = {}, scope = null } = {}
 /** Which parameters tell menu entries at one address apart, such as ?type= in NetSuite. */
 export function learnParams(links, accounts, params = {}, scope = null) {
   const groups = new Map();
-  for (const { href, text, area, route } of links) {
+  const learned = { ...params };
+  for (const { href, text, area, route, app } of links) {
     const u = parse(href);
+    const intent = u && app ? intentOf(u) : null;
+    if (intent) {
+      const at = maskKey(routeKey(href, accounts, {}, scope).split("?")[0]);
+      learned[at] = [...new Set([...(learned[at] || []), APP])];
+    }
     if (!u || area !== "nav" || !/\p{L}{2}/u.test(text) || /^(next|prev(ious)?|first|last)\b/i.test(text)) continue;
     const path = maskKey(routeKey(href, accounts, {}, scope).split("?")[0]);
     if (!groups.has(path)) groups.set(path, []);
-    groups.get(path).push({ text, hash: route ? plainHash(u) : "", values: new Map(paramsOf(u).map(([name, value]) => [name.toLowerCase(), value])) });
+    groups.get(path).push({ text, intent, hash: route && !intent ? plainHash(u) : "", values: new Map([...(intent ? intent.params : paramsOf(u))].map(([name, value]) => [name.toLowerCase(), value])) });
   }
-  const learned = { ...params };
   for (const [path, entries] of groups) {
     if (new Set(entries.map((e) => e.text)).size < 2) continue;
-    let names = [...new Set(entries.flatMap((e) => [...e.values.keys()]))].filter((name) => canTell(name) && new Set(entries.map((e) => e.values.get(name) || "")).size > 1);
-    // "?open=12" beside a customer's name is a record in a side column, not a menu entry.
+    let names = [...new Set(entries.flatMap((e) => [...e.values.keys()]))].filter((name) => (entries.some((e) => e.intent) ? tileCanTell : canTell)(name) && new Set(entries.map((e) => e.values.get(name) || "")).size > 1);
+    // "?open=12" beside a customer's name is a record in a side column, not a menu entry. A tile always is one.
     const feature = ({ text }) => !/\d/.test(text) && text.split(/[^\p{L}]+/u).some((word) => word.length > 1 && knownWord(word));
-    const records = (name) => !SCREEN_ID.test(name) && entries.every((e) => /^\d*$/.test(e.values.get(name) || "")) && entries.filter(feature).length < entries.length / 2;
+    const records = (name) => !SCREEN_ID.test(name) && entries.every((e) => /^\d*$/.test(e.values.get(name) || "")) && entries.filter(feature).length < entries.length / 2 && !entries.some((e) => e.intent);
     names = names.filter((name) => !records(name));
     if (new Set(entries.map((e) => e.hash)).size > 1) names.push("#");
     if (names.length) learned[path] = [...new Set([...(learned[path] || []), ...names])];
@@ -213,7 +256,7 @@ export function learnParams(links, accounts, params = {}, scope = null) {
 }
 
 // These say how a list is drawn or where the reader came from, not what is on it.
-const BOOKKEEPING = /^(sort.*|order|order_?by|dir|direction|page|page_?(no|num|number|size|index)|p|per_?page|limit|offset|cursor|start|lang.*|locale|theme|ref|referrer|src|whence|sc|ts?|v|version|utm_.*|_gl|return.*|redirect.*|next|back|continue|layout|display|cids|model|view_?type|module|app|script|deploy|compid|rectype|(menu|action|page)(_?id)?|(account|org|organization|tenant|portal|workspace|company|realm)(_?id)?|.*(token|secret|session|csrf|xsrf|auth|signature|key))$/i;
+const BOOKKEEPING = /^(sap-.*|sort.*|order|order_?by|dir|direction|page|page_?(no|num|number|size|index)|p|per_?page|limit|offset|cursor|start|lang.*|locale|theme|ref|referrer|src|whence|sc|ts?|v|version|utm_.*|_gl|return.*|redirect.*|next|back|continue|layout|display|cids|model|view_?type|module|app|script|deploy|compid|rectype|(menu|action|page)(_?id)?|(account|org|organization|tenant|portal|workspace|company|realm)(_?id)?|.*(token|secret|session|csrf|xsrf|auth|signature|key))$/i;
 const PICKS = /(stage|status|state|region|owner|assign|category|priority|source|channel|team|filter|query|search|tag|segment|date|period|year|month)/i;
 const WHOLE_VIEW = /^(all|any|list|table|grid|board|kanban|cards?|default|index|main|overview|0|false|no)$|(^|[-_])all($|[-_])/i;
 
@@ -238,6 +281,11 @@ export function laterKey(key, rest, params) {
   const hash = names.includes("#") && !path.endsWith(rest.left["#"]) ? rest.left["#"] : "";
   return joinKey(path + hash, [...new Set([...kept, ...names.filter((name) => name !== "#").map((name) => rest.left[name])])]);
 }
+
+/** Is this address, or a page with this key, on a launchpad? And has the scan seen one at all? */
+export const isApp = (url, { accounts = [], params = {}, scope = null } = {}) => Boolean(params[readRoute(url, new Set(accounts), {}, scope)?.at]?.includes(APP));
+export const onLaunchpad = (key, params = {}) => Boolean(params[key.split(/[?#]/)[0]]?.includes(APP));
+export const sawLaunchpad = (params = {}) => Object.values(params).some((names) => names.includes(APP));
 
 /** Does the address itself ask for part of a list, such as ?assignee=me? */
 export const stillAsks = (rest, params) => Boolean(rest) && rest.asks.some((name) => !(params[rest.at] || []).includes(name));
@@ -281,6 +329,11 @@ function acts(segment) {
 }
 const ACTS_WHEN_ON = /^(run|sync|play|pay|charge|convert|generate|install|connect|process|calculate|force)$/;
 const FORMS = set("new create add import edit compose upload copy invite");
+// "New invoice" is a form. "New hires" and "Import history" are lists.
+const isForm = (segment) => FORMS.has(split(segment)[0]) && !/^add[-_]?ons?$/i.test(segment) && !/[-_](\w+[^s]s|history|log|queue|status|business)$/i.test(segment);
+// On a launchpad these say so anywhere in the name of an app: "#SalesOrder-quickCreate".
+const STARTS = set("create upload copy");
+const STARTS_TEXT = /^((mass|bulk|quick|fast) )?(create|post|upload|copy|import|add|enter)(?![-\w])(?!.* (history|log|queue|status)$)/i;
 const FILES = set("export download print");
 const FILE_TYPE = /\.(pdf|csv|xlsx?|zip|docx?|pptx?|ics|vcf|png|jpe?g|gif|svg|xml|json|txt|mp4|mp3|dmg|exe|pkg)$/i;
 const FILE_FORMAT = /^(csv|xlsx?|pdf|xml|json|zip|print|download)$/i;
@@ -302,24 +355,40 @@ const RISKY_TEXT = new RegExp("^(" + [
 
 /**
  * Why a link must not be opened, or null when opening it only shows a screen.
- * `own` is the app's own host: an app can live at "support.example.com".
+ * `own` is the app's own host: an app can live at "support.example.com". `tile` marks a
+ * tile of an SAP launchpad, and `app` a link that opens one of its apps.
  */
-export function linkRisk({ href, text = "", area = "" }, own = "") {
+export function linkRisk({ href, text = "", area = "", app = false, tile = false }, own = "") {
   const u = parse(href);
   if (!u || !/^https?:$/.test(u.protocol)) return "not-a-page";
   const label = String(text).trim();
   const hashPath = /^#!?\//.test(u.hash) ? u.hash.replace(/^#!?/, "") : "";
-  const path = decode(u.pathname + hashPath);
+  const intent = app ? intentOf(u) : null;
+  // A tile stays on the page that is open already, so only what follows "#" says what it does.
+  const path = intent ? "" : decode(u.pathname + hashPath);
   if (SIGN_OUT.test((decode(u.pathname) + u.search + u.hash).replace(/([a-z])([A-Z])/g, "$1-$2")) || SIGN_OUT_TEXT.test(label)) return "sign-out";
   const segments = path.split(/[/?]/).filter(Boolean);
-  const anchor = hashPath ? [] : decode(u.hash).split(/[#!/?]/).filter(Boolean); // "#invoices/delete/5"
+  const place = intent ? new URL("https://x.invalid/" + intent.inside.replace(/^\/+/, "")) : null;
+  const anchor = hashPath || intent ? [] : decode(u.hash).split(/[#!/?]/).filter(Boolean); // "#invoices/delete/5"
   const words = segments.map((s) => split(s)[0] || "");
+  // The address of a classic transaction does not say what it does, but its tile does.
+  let reason = (app || tile) && (STARTS_TEXT.test(label) || isForm(label.replace(/\s+/g, "-"))) ? "opens-a-form" : null;
   // "Purchase" in a menu is the purchasing module. Anywhere else it may buy something.
   const module = area === "nav" && /^purchase$/i.test(label);
-  if ((!module && RISKY_TEXT.test(label)) || LANGUAGE.test(path) || MOVES.test(path) || (segments.length > 1 && ACTS_LAST.has(segments.at(-1).toLowerCase())) || [...segments, ...anchor].some((s) => acts(s) && !(module && /^purchase$/i.test(s)))) return "changes-data";
-  let reason = null;
-  for (const [raw, value] of u.searchParams) {
-    const name = raw.toLowerCase();
+  if ((!module && RISKY_TEXT.test(label)) || LANGUAGE.test(path) || MOVES.test(path) || (segments.length > 1 && ACTS_LAST.has(segments.at(-1).toLowerCase())) || [...segments, ...anchor, ...(place ? decode(place.pathname).split("/") : [])].some((s) => acts(s) && !(module && /^purchase$/i.test(s)))) return "changes-data";
+  // In a classic transaction of SAP an OK code presses a button.
+  if (/okcode/i.test(decode(u.search + u.hash))) return "changes-data";
+  if (intent) {
+    // A tile opens the first screen of an app, so "#Payment-approve" shows a list and approves
+    // nothing. "#Order-create" can save a draft as it opens.
+    const verbs = split(intent.action);
+    if (verbs.some((verb) => ALWAYS.has(verb))) return "changes-data";
+    if (FORMS.has(verbs[0]) || verbs[0] === "post" || verbs.some((verb) => STARTS.has(verb)) || decode(place.pathname).split("/").some(isForm)) reason = "opens-a-form";
+    for (const [name, value] of [...intent.params, ...place.searchParams]) if (STARTS.has(split(name)[0]) && !/^(|0|false|no|off)$/i.test(value)) reason = "opens-a-form"; // "?createMode=true"
+  }
+  for (const [raw, value] of [...u.searchParams, ...(intent ? [...intent.params, ...place.searchParams] : [])]) {
+    // "?preferredMode=create" is a mode like any other.
+    const name = intent ? split(raw).at(-1) || "" : raw.toLowerCase();
     const off = /^(|0|false|no|off)$/i.test(value);
     if (ONE_TIME.test(name) || (!off && name === "set") || /^mark_/.test(name) || (name === "archive" && /^(1|true|yes)$/i.test(value))) return "changes-data";
     if (ACTS_WHEN_ON.test(name) && /^(1|true|yes|now)$/i.test(value)) return "changes-data";
@@ -330,8 +399,7 @@ export function linkRisk({ href, text = "", area = "" }, own = "") {
   }
   if (FILE_TYPE.test(u.pathname) || words.some((w) => FILES.has(w))) return "download";
   if (reason) return reason;
-  // "New invoice" is a form. "New hires" and "Import history" are lists.
-  if (segments.some((s, i) => FORMS.has(words[i]) && !/^add[-_]?ons?$/i.test(s) && !/[-_](\w+[^s]s|history|log|queue|status|business)$/i.test(s))) return "opens-a-form";
+  if (segments.some(isForm)) return "opens-a-form";
   if (segments.some((s) => PLANS.test(s)) || /^(upgrade( now| plan| your plan)?$|see plans)/i.test(label)) return "not-in-plan";
   // "/docs" is the help pages in one app and the company's own documents in another.
   const docs = segments.some((s) => /^docs$/i.test(s)) && /\b(docs|documentation|help|guides?|api|support|learn|reference)\b/i.test(label);

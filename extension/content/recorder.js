@@ -18,8 +18,10 @@
   function opened() {
     if (!top || document.visibilityState !== "visible") return false;
     const url = location.href;
+    // On an SAP launchpad the part after "&/" is a place inside the open app, and changes with every filter.
+    const screen = url.replace(/^([^#]*#\w+-.*?)&\/.*$/, "$1");
     // A tab left open counts once more on each new day it is looked at.
-    const seen = `${new Date().toDateString()} ${url}`;
+    const seen = `${new Date().toDateString()} ${screen}`;
     if (seen === lastSeen) return false;
     lastSeen = seen;
     // Opened while counting is paused: not counted, so it can still count after that.
@@ -43,7 +45,7 @@
     opened();
     // A row or an option often carries a customer's name, so its words are never read.
     const record = path.some((node) => node.matches(RECORD));
-    const label = record ? "" : (button.getAttribute("aria-label") || button.innerText || button.value || button.title || "").slice(0, 80);
+    const label = record ? "" : (button.getAttribute("aria-label")?.trim().split("\n")[0] || button.innerText || button.value || button.title || "").slice(0, 80);
     send({ type: "use", kind: "press", url: location.href, label });
   }, true);
 

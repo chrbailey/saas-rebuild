@@ -1,14 +1,10 @@
 // Ordinary page layouts that are easy to misread, read by the real page reader
 // in a real browser. Each case says what an honest report may conclude.
 import assert from "node:assert/strict";
-import http from "node:http";
 import { createRequire } from "node:module";
 import { after, before, describe, test } from "node:test";
-import { extractPage, mergeFrames, readCarefully } from "../../extension/lib/extract.js";
-import { buildAudit } from "../../extension/lib/evidence.js";
-import { createScan, runScan } from "../../extension/lib/scanner.js";
-import { inScope, scopeFor } from "../../extension/lib/routes.js";
 import { mergeUsage } from "../../extension/lib/recording.js";
+import { scanSite as scan } from "./site.mjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
 let browser;
@@ -21,40 +17,7 @@ const table = (heads, body, note = "") => `<table><thead><tr>${heads.map((h) => 
 const menu = (...items) => `<nav>${items.map(([href, text]) => `<a href="${href}">${text}</a> `).join("")}</nav>`;
 const later = (html, ms) => `<script>setTimeout(()=>{document.getElementById("box").innerHTML=${JSON.stringify(html)}},${ms})</script>`;
 
-/** Scan a small site and return the finished scan, its audit, and what the server was asked for. */
-async function scanSite(pages, { answers = {}, runs = 1, start = "/home", usage = null, limits = {}, serve = null, wait = { emptyMs: 1800 }, now = Date.now() } = {}) {
-  const asked = [];
-  const server = http.createServer((request, response) => {
-    asked.push(request.url);
-    if (serve?.(request, response)) return undefined;
-    const { pathname } = new URL(request.url, "http://x");
-    const found = pages[request.url] ?? pages[pathname];
-    if (found?.to) { response.writeHead(302, { location: found.to }); return response.end(); }
-    response.writeHead(found?.status || (found ? 200 : 404), { "content-type": "text/html; charset=utf-8" });
-    return response.end(found ? `<!doctype html><html lang="en"><body>${found.body ?? found}` : "Not found");
-  });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const base = `http://127.0.0.1:${server.address().port}`;
-  const scope = scopeFor(base + "/", null);
-  const page = await browser.newPage({ locale: "en-US" });
-  const read = async () => {
-    const frames = [];
-    for (const frame of page.frames()) frames.push(await frame.evaluate(`(${extractPage})(${JSON.stringify({ now, locale: "en-US" })})`));
-    return mergeFrames(frames, (url) => inScope(url, scope));
-  };
-  const scan = createScan({ startUrl: base + start, scope, since: "2021-01-01" });
-  const names = {};
-  const statuses = [];
-  for (let n = 0; n < runs; n += 1) {
-    await runScan(scan, { async visit(url) { await page.goto(url); return readCarefully(read, wait); } }, { limits: { pauseMs: 0, ...limits }, unsure: (key, { label }) => { names[key] = label; } });
-    statuses.push(scan.status);
-  }
-  await page.close();
-  server.closeAllConnections();
-  server.close();
-  const audit = buildAudit({ scan, answers, usage });
-  return { scan, audit, asked, names, statuses, row: (name) => audit.rows.find((r) => r.name === name) };
-}
+const scanSite = (pages, options) => scan(browser, pages, options);
 
 /** One page per case, all in one app, so a wrong answer names its case. A case can have its own heading. */
 async function judge(cases, wrap = (name, body, nav) => `${nav}<main><h1>${name}</h1>${body}</main>`) {
@@ -605,5 +568,60 @@ test("screens that differ only after a plain # stay apart, and page anchors do n
   assert.deepEqual(odoo.audit.rows.map((r) => r.name).sort(), ["Employees", "Inventory", "Invoicing", "Purchase", "Sales"]);
   const anchors = await scanSite({ "/home": `<nav><a href="/home#people">People list</a><a href="/home#money">Money list</a><a href="/bills">Bills</a></nav><main><h1>Home</h1><h2 id="people">People</h2><h2 id="money">Money</h2></main>`, "/bills": "<main><h1>Bills</h1></main>" });
   assert.deepEqual(Object.keys(anchors.scan.pages).sort(), ["/bills", "/home"]);
+});
+
+test("a number beside the page's name can count more than the rows below it", async () => {
+  const old = (n) => rows(n, (i) => [`A-${i}`, day(800 + i)]);
+  const nav = `<nav><a href="/home">Home</a><h3>Sales</h3><ul><li><a href="/orders">Orders</a></li><li><a href="/invoices">Invoices</a></li></ul><h3>Stock</h3><ul><li><a href="/items">Items</a></li></ul></nav>`;
+  const list = (name) => `${nav}<main><h1>${name}</h1><div>${name} (640)</div><button aria-label="Filter"></button>${table(["Number", "Created"], old(3), "1–3 of 3")}</main>`;
+  const pages = { "/home": `${nav}<h1>Home</h1>`, "/items": `${nav}<h1>Items</h1>`, "/orders": list("Orders"), "/invoices": list("Invoices") };
+  const site = await scanSite(pages, { answers: { "/orders": "fine", "/invoices": "fine" } });
+  assert.deepEqual([site.row("Orders").bucket, site.row("Invoices").bucket, site.audit.cancel, site.audit.confirm], ["unknown", "unknown", [], []], site.row("Orders").because);
+});
+
+test("a tab that is open on one page is still unopened on another", async () => {
+  const nav = menu(["/home", "Home"], ["/orders", "Orders"], ["/customers", "Customers"]);
+  const tabs = (names) => `<div role="tablist">${names.map((n, i) => `<button role="tab" aria-selected="${!i}">${n}</button>`).join("")}</div>`;
+  const site = await scanSite({ "/home": `${nav}<h1>Home</h1>`, "/customers": `${nav}<main><h1>Customers</h1>${tabs(["Activity", "Contracts", "Invoices"])}</main>`, "/orders": `${nav}<main><h1>Orders</h1>${tabs(["Invoices", "Returns", "Activity"])}</main>` });
+  for (const name of ["Activity", "Contracts", "Invoices", "Returns"]) assert.ok(site.scan.unopened.includes(name), `${name}: ${site.scan.unopened}`);
+});
+
+test("a date is read under its own heading when the heading of the checkboxes is hidden", async () => {
+  const grid = (cells) => `<div role="grid"><div role="row"><div role="columnheader" aria-hidden="true"></div>${["Number", "Due date", "Created on", "Status"].map((h) => `<div role="columnheader">${h}</div>`).join("")}</div>${cells.map((r) => `<div role="row">${r.map((c) => `<div role="gridcell">${c}</div>`).join("")}</div>`).join("")}</div>`;
+  const site = await judge([
+    ["Orders", "/orders", grid(rows(4, (i) => [`<input type="checkbox" aria-label="Select row">`, `A-${i}`, day(5 * i + 5), day(900 + i), "Done"])) + "<p>1–4 of 4</p>", "unknown"],
+    ["Invoices", "/invoices", grid(rows(4, (i) => [`A-${i}`, day(900 + i), day(5 * i + 5), "Done"])) + "<p>1–4 of 4</p>", "used"],
+  ]);
+  assert.equal(site.scan.pages["/orders"].tables[0].columns.find((c) => c.header === "Created on")?.newest, new Date(Date.now() - 900 * 864e5).toISOString().slice(0, 10));
+});
+
+test("a hidden heading over a pinned column, or a button that pins, never makes a list idle", async () => {
+  const dates = [1, 2, 3, 4].map((n) => `<div>${day(n)}</div>`).join("");
+  const grid = `<div role="grid"><div role="row"><div role="columnheader" aria-hidden="true">Updated</div>${["Number", "Partner", "Created"].map((h) => `<div role="columnheader">${h}</div>`).join("")}</div><div class="pinned">${dates}</div>${rows(4, (i) => [`A-${i}`, "Acme", day(800 + i)]).map((r) => `<div role="row">${r.map((c) => `<div role="gridcell">${c}</div>`).join("")}</div>`).join("")}</div>`;
+  await judge([
+    ["Invoices", "/invoices", grid + "<p>1–4 of 4</p>", "unknown"],
+    ["Orders", "/orders", `<button>Pin view</button>${table(["Number", "Created"], rows(4, (i) => [`B-${i}`, day(800 + i)]), "1–4 of 4")}`, "unknown"],
+  ]);
+});
+
+test("cells marked as layout still hold their dates, and an offer to go live is no list that waits", async () => {
+  const cells = rows(4, (i) => [`A-${i}`, day(5 + i)]).map((r) => `<tr>${r.map((c) => `<td role="presentation">${c}</td>`).join("")}</tr>`).join("");
+  const site = await judge([
+    ["Orders", "/orders", `<table><thead><tr><th>Number</th><th>Created</th></tr></thead><tbody>${cells}</tbody></table><p>1–4 of 4</p>`, "used"],
+    ["Invoices", "/invoices", `<p>No invoices yet</p><p>Need help? Click "Go live" when you are ready.</p>`, "idle"],
+    ["Payments", "/payments", `<p>No payments found.</p><p>Set the filters and choose "Go".</p>`, "unknown"],
+  ]);
+  assert.match(site.row("Orders").because, /^4 records, newest /);
+});
+
+test("numbers of records after # are not kept, and such a record is no screen", async () => {
+  const ids = ["a1b2c3d4-e5f6-4a3b-9c2d-112233445566", "b7c8d9e0-a1b2-4c3d-8e4f-223344556677", "c0ffee12-beef-4dad-9abc-334455667788"];
+  const detail = `<h1>Invoice</h1>${table(["Payment", "Received"], [["P-1", day(900)]], "1–1 of 1")}`;
+  const cards = (hashes) => `<div class="cards">${hashes.map((h, i) => `<div class="card"><a href="#${h}">Card ${i}</a></div>`).join("")}</div>`;
+  const screens = { orders: `<h1>Orders</h1>${cards(ids)}`, invoices: `<h1>Invoices</h1>${cards([987651, 987652, 987653].map((n) => `invoice-detail?id=${n}`))}`, reports: "<h1>Reports</h1>", "invoice-detail": detail, ...Object.fromEntries(ids.map((id) => [id, detail])) };
+  const app = `<nav><a href="#orders">Orders</a><a href="#invoices">Invoices</a><a href="#reports">Reports</a></nav><main id="m"></main><script>const s=${JSON.stringify(screens)};function go(){const k=location.hash.slice(1);document.getElementById("m").innerHTML=s[k]||s[k.split("?")[0]]||"<h1>Start</h1>"}addEventListener("hashchange",go);go()</script>`;
+  const site = await scanSite({ "/app": app }, { start: "/app" });
+  assert.doesNotMatch(JSON.stringify(site.scan), /98765\d|a1b2c3d4/);
+  assert.deepEqual(site.audit.rows.filter((r) => r.type !== "home" && r.menu !== false).map((r) => r.name).filter((name) => /^Unnamed|^Invoice$/.test(name)), [], JSON.stringify(site.audit.rows.map((r) => [r.name, r.key])));
 });
 });

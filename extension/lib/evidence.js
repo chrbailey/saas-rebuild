@@ -1,9 +1,9 @@
 // Turns a scan, staff counts, and the admin's answers into cited features.
 // Every claim names where it came from; the rules in rules.js decide the rest.
 import { cadence, decide, deriveUsage } from "./rules.js";
-import { NO_NAME, nameFromKey, classifyRoute, isCleared, isQueue, recordsWork } from "./classify.js";
+import { NO_NAME, nameFromKey, classifyRoute, kindOf, isCleared, isQueue, recordsWork } from "./classify.js";
 import { buildJobs, cancelCandidates } from "./jobs.js";
-import { listOf } from "./routes.js";
+import { listOf, onLaunchpad, sawLaunchpad } from "./routes.js";
 import { safePath } from "./words.js";
 
 export const SCHEMA_VERSION = "0.13.0";
@@ -81,6 +81,9 @@ function readUse(page, { now, longLived, frame }) {
     const settled = page.settled !== false && !limit && !other && !unread;
     const allOld = (use) => settled && tables.every((t) => !t.live && !(t.freshest && recent(t.freshest)) && t.columns.some((c) => use.includes(c.use) && c.newest && !c.undated && !recent(c.latest || c.newest) && (isWhole(t) || c.newestFirst)));
     const whyNot = (newest) => {
+      const ends = `${many(total, "record")}${!table.total || table.total.atLeast ? " or more" : ""}, and the part shown ends at ${pretty(newest)}. The rest could be newer`;
+      // The oldest rows on top say least of all.
+      if (table.total?.value > table.rows && table.columns.some((c) => c.newest === newest) && !table.columns.some((c) => c.newestFirst)) return ends;
       if (unread) return `Some dates in this list could not be read; the newest that could is ${pretty(newest)}`;
       if (limit) return `The newest date shown is ${pretty(newest)}, but ${limit}`;
       if (other) return `The newest date in this list is ${pretty(newest)}, but the page shows more than this list`;
@@ -88,7 +91,7 @@ function readUse(page, { now, longLived, frame }) {
       if (tables.some((t) => t.freshest && recent(t.freshest))) return `Nothing new since ${pretty(newest)}, but the list also shows a recent or coming date`;
       const gap = tables.flatMap((t) => t.columns.map((c) => ({ ...c, rows: t.rows }))).find((c) => c.undated && c.newest === newest);
       if (gap) return `Nothing new since ${pretty(newest)}, but ${gap.undated} of the ${many(gap.rows, "row")} shown ${gap.undated === 1 ? "has" : "have"} no date`;
-      return `${many(total, "record")}${!table.total || table.total.atLeast ? " or more" : ""}, and the part shown ends at ${pretty(newest)}. The rest could be newer`;
+      return ends;
     };
 
     if (page.type !== "data") {
@@ -147,24 +150,27 @@ function readUse(page, { now, longLived, frame }) {
     if (!longLived) return none("Empty so far. The account's age is not confirmed as a year or more", { empty: true });
     return { state: "never", because: "The whole list is empty", plane: "transactional", coverage: { kind: "all-time", notes: "Unfiltered list; the admin confirms the company has used the app for over a year." }, measure: { metric: "record-count", value: 0, unit: "records" }, records: 0, empty: true, claim: "The unfiltered list holds no records." };
   }
+  // Many SAP lists stay empty until someone chooses "Go".
+  if (page.tables.length && limit) return none(`The list showed no rows, but ${limit}`);
   if (other) return none("The page has content, but no list with a count or dates that the scan can read");
   return none("No count, date, or log on this page shows whether it is used");
 }
 
 // "/deals?view=board" is another look at "/deals", not a second feature.
 const VIEW = /\?(view|tab|section)=[^&]*$/;
-/** The screen that an address staff opened belongs to. */
-function screenOf(key) {
+/** The screen that an address staff opened belongs to. On a launchpad each tile is one. */
+function screenOf(key, params) {
   const list = listOf(key);
+  if (onLaunchpad(key, params)) return list;
   const path = list.split("?")[0];
   return VIEW.test(list) && classifyRoute("", path).type === "data" ? path : list;
 }
 
 /** What staff did on this screen, its records, and its other views, unless those have a row of their `own`. */
-function recordedFor(page, usage, claimed, own) {
+function recordedFor(page, usage, claimed, own, params) {
   if (!usage) return null;
   const names = [page.key, page.alias].filter(Boolean);
-  const mine = Object.keys(usage.screens).filter((key) => !claimed.has(key) && (names.includes(key) || (!own.has(key) && names.includes(screenOf(key)))));
+  const mine = Object.keys(usage.screens).filter((key) => !claimed.has(key) && (names.includes(key) || (!own.has(key) && names.includes(screenOf(key, params)))));
   if (!mine.length) return null;
   const parts = mine.map((key) => { claimed.add(key); return usage.screens[key]; });
   const actions = {};
@@ -186,12 +192,13 @@ export function buildAudit({ scan, usage = null, answers = {} }) {
   const pages = Object.values(scan.pages);
   const keys = new Set(pages.map((p) => p.key));
   // "/admin.php?page=orders" and "/admin.php?page=coupons" are two features.
-  const listed = pages.filter((p) => !(p.type === "data" && VIEW.test(p.key) && keys.has(p.key.split("?")[0])));
+  const listed = pages.filter((p) => !(p.type === "data" && VIEW.test(p.key) && !onLaunchpad(p.key, scan.params) && keys.has(p.key.split("?")[0])));
   for (const item of scan.queue) {
     if (item.area !== "nav" || !item.key || keys.has(item.key)) continue;
-    listed.push({ key: item.key, name: item.label || nameFromKey(item.key), group: item.group, ...classifyRoute(item.label === NO_NAME ? "" : item.label, item.key), status: "queued", tables: [], actions: [], seats: [] });
+    listed.push({ key: item.key, name: item.label || nameFromKey(item.key), group: item.group, ...kindOf(item.label === NO_NAME ? "" : item.label, item.key, scan.params), status: "queued", tables: [], actions: [], seats: [] });
   }
   const frame = frameOf(pages);
+  const sap = sawLaunchpad(scan.params);
   const claimed = new Set();
   const own = new Set(listed.map((p) => p.key));
   const interviews = [];
@@ -277,15 +284,20 @@ export function buildAudit({ scan, usage = null, answers = {} }) {
 
   for (const found of listed) {
     // "Upgrade now" on every page is an advertisement, not a locked feature.
-    const page = found.status === "locked" && found.lock && frame.has(found.lock) ? { ...found, status: "opened" } : found;
-    add(page, readUse(page, { now: readAt(page), longLived: longLived(readAt(page)), frame }), recordedFor(page, usage, claimed, own));
+    const page = found.status === "locked" && found.lock && frame.has(found.lock) ? { ...found, status: "opened" } : { ...found };
+    // A tile can also lead to a classic page of SAP, which leaves out rows in the same way.
+    if (sap) page.filtered ||= "SAP can leave out rows that your sign-in may not see, without saying so";
+    add(page, readUse(page, { now: readAt(page), longLived: longLived(readAt(page)), frame }), recordedFor(page, usage, claimed, own, scan.params));
   }
+  // A link that was left closed still says what its screen is called, unless other screens can have the same masked address.
+  const closed = new Map(Object.values(scan.skipped || {}).flat().filter((item) => !item.path.includes(":x") && /\S\s+\S/.test(item.label) && !item.label.includes("…") && item.label !== NO_NAME).map((item) => [item.path, item]));
   for (const key of Object.keys(usage?.screens || {})) {
     if (claimed.has(key)) continue;
-    const base = screenOf(key);
-    const name = base.split("/").filter((s) => s && !s.startsWith(":")).length > 1 ? twoPart(base) : nameFromKey(base);
-    const page = { key: base, name, group: "", ...classifyRoute(name, base), status: "recorded", tables: [], actions: [], seats: [] };
-    add(page, { state: "unknown", because: "The scan did not reach this screen", measure: null }, recordedFor(page, usage, claimed, own));
+    const base = screenOf(key, scan.params);
+    const link = closed.get(base);
+    const name = link?.label || twoPart(base) || (base.endsWith("#/:x") ? NO_NAME : nameFromKey(base));
+    const page = { key: base, name, group: link?.group || "", ...kindOf(name, base, scan.params), status: "recorded", tables: [], actions: [], seats: [] };
+    add(page, { state: "unknown", because: "The scan did not reach this screen", measure: null }, recordedFor(page, usage, claimed, own, scan.params));
   }
 
   const roster = pages.filter((p) => p.type === "people").map(mainTable).filter(Boolean)
@@ -300,7 +312,9 @@ export function buildAudit({ scan, usage = null, answers = {} }) {
   };
 }
 
+/** "Sales orders" for "/sales/orders". What follows "#" names the screen by itself. Empty when fewer than two words are known. */
 function twoPart(key) {
+  if (key.split("?")[0].split("#").pop().split("/").filter((s) => s && !s.startsWith(":")).length < 2) return "";
   const [first, ...rest] = key.split("?")[0].split(/[/#]/).filter((s) => s && !/^[:~]/.test(s) && !/^(app|\d-\d+)$/.test(s)).slice(-2).map((s) => nameFromKey("/" + s));
   return [first, ...rest.map((s) => s.toLowerCase())].join(" ");
 }

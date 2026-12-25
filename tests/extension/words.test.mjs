@@ -34,3 +34,19 @@ test("every feature word the rules look for may be kept", () => {
   }
   assert.deepEqual([...missing], []);
 });
+
+test("the usual names of SAP apps can be kept", async () => {
+  const { readsLikeAFeature } = await import("../../extension/lib/classify.js");
+  const names = "Manage Purchase Orders|Post Goods Movement|Display G/L Account Balances|Manage Payment Media|Reprocess Bank Statement Items|Cash Flow Analyzer|Monitor Material Coverage|Process Physical Inventory|Maintain Business Roles|Transfer Stock In-Plant|Inventory Turnover Analysis|Slow or Non-Moving Materials|Custom Fields and Logic|Predictive Accounting|Commitment by Cost Center|Overhead Rates|WBS Elements|Manage Service Entry Sheets|Manage Substitution Rules|Incoterms|Aging Analysis|Days Sales Outstanding|Tax Declaration|Handling Units|Schedule Billing Output";
+  assert.deepEqual(names.split("|").filter((name) => !readsLikeAFeature(name)), []);
+  // Each of these can be a customer. Only SAP's own terms make them safe to keep.
+  for (const name of ["Call Shell", "Shell", "Element Logic", "Physical Media", "Email Plant", "Plant"]) assert.equal(readsLikeAFeature(name), false, name);
+  assert.equal(safeLabel("Monitor Plant Maintenance"), "Monitor plant maintenance");
+  assert.equal(safeLabel("Post G/L Entries"), "Post G/L entries");
+  assert.equal(safeLabel("Transfer Stock In-Plant"), "Transfer stock in-plant");
+  assert.equal(safeLabel("Plant Zanzibar"), "");
+  assert.equal(safeLabel("Call Shell"), "Call …");
+  assert.equal(safePath("/clients/shell"), "/clients/:x");
+  assert.equal(readsLikeAFeature("G L Zanzibar"), false);
+  assert.equal(readsLikeAFeature("J/K Holdings"), false);
+});

@@ -96,6 +96,16 @@ test("a screen staff use but the scan missed is added", () => {
   assert.deepEqual(audit.rows.map((r) => [r.name, r.bucket]), [["Orders", "used"], ["Payroll calendar", "used"]]);
 });
 
+test("a screen that was left closed keeps the name of its link when staff use it", () => {
+  const log = (...keys) => mergeUsage([{ code: "a", role: "Other", from: "2026-12-01", to: "2026-12-20", counted: [{ from: "2026-12-01", to: "2026-12-20" }], screens: Object.fromEntries(keys.map((key) => [key, { opens: 2, days: ["2026-12-02"], actions: {} }])) }]);
+  const closed = (label, path, group = "") => ({ "opens-a-form": [{ label, path, group }] });
+  const row = (key, skipped) => buildAudit({ scan: scanOf([page("Invoices", "/invoices")], { skipped }), usage: log(key) }).rows.find((r) => r.key === key);
+  const tile = row("/flp#/purchase-order-create", closed("Create purchase order", "/flp#/purchase-order-create", "Purchasing"));
+  assert.deepEqual([tile.name, tile.group, tile.bucket], ["Create purchase order", "Purchasing", "used"]);
+  assert.equal(row("/invoices/new", closed("New", "/invoices/new")).name, "Invoices new", "one word says less than the address");
+  assert.equal(row("/quotes/new", closed("New … quote", "/quotes/new")).name, "Quotes new");
+});
+
 test("a person's answer decides keep and drop", () => {
   const pages = [page("Invoices", "/invoices", { tables: [list(90, 25)] }), page("Quotes", "/quotes", { tables: [list(0, 0)], empty: true })];
   const before = buildAudit({ scan: scanOf(pages), usage: null, answers: {} });
