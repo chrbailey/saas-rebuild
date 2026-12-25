@@ -409,14 +409,34 @@ test("dates of work are read under the names that apps give them", async () => {
   const site = await judge([
     ["Invoices", "/invoices", `<p>20 invoices</p>${old("Issued")}`, "idle"],
     ["Orders", "/orders", `<p>20 orders</p>${old("Ordered on")}`, "idle"],
-    ["Proposals", "/proposals", `<p>20 proposals</p>${old("Signed")}`, "idle"],
-    ["Contracts", "/contracts", `<p>20 contracts</p>${old("Signed")}`, "used"],
+    ["Deliveries", "/deliveries", `<p>20 deliveries</p>${old("Delivered")}`, "idle"],
+    ["Contracts", "/contracts", `<p>20 contracts</p>${old("Issued")}`, "used"],
     ["Payments", "/payments", `<p>20 payments</p>${old("Paid", (i) => day(i))}`, "used"],
     // The same word can head a column that holds no date.
     ["Bills", "/bills", `<p>20 bills</p>${table(["No", "Paid", "Created"], rows(20, (i) => [`B${i}`, i % 2 ? "Yes" : "No", day(1100 + i)]))}`, "idle"],
     ["Quotes", "/quotes", `<p>20 quotes</p>${old("Geprüft")}`, "unknown"],
   ]);
   assert.equal(site.scan.pages["/payments"].tables[0].columns[0].newest, new Date().toISOString().slice(0, 10));
+});
+
+test("a date under a newly known heading never outweighs what the rest of the list says", async () => {
+  const list = (heads, make, note) => `<p>${note}</p>${table(heads, rows(20, make))}`;
+  const ago = (i) => day(1100 + i);
+  const site = await judge([
+    // Published and filed say when something began, not when it was last worked on.
+    ["Jobs", "/jobs", list(["Job", "Published"], (i) => [`J${i}`, ago(i)], "20 jobs"), "unknown"],
+    ["Cases", "/cases", list(["Case", "Filed"], (i) => [`C${i}`, ago(i)], "20 cases"), "unknown"],
+    // Hours are no dates, but a time of day can be one of today, so nothing is proven.
+    ["Timesheets", "/timesheets", list(["No", "Created", "Billed"], (i) => [`T${i}`, ago(i), "7:30"], "20 timesheets"), "unknown"],
+    ["Visits", "/visits", list(["No", "Created", "Invoiced"], (i) => [`V${i}`, ago(i), "3h"], "20 visits"), "unknown"],
+    ["Invoices", "/invoices", list(["No", "Created", "Paid"], (i) => [`I${i}`, ago(i), i % 3 ? ago(i) : "Unpaid"], "20 invoices"), "idle"],
+    ["Bills", "/bills", list(["No", "Paid"], (i) => [`B${i}`, i % 3 ? ago(i) : "Unpaid"], "20 bills"), "unknown"],
+    ["Orders", "/orders", list(["No", "Created", "Shipped"], (i) => [`O${i}`, day(i), i % 3 ? day(i) : ""], "1–20 of 4,512"), "used"],
+    // A date in a title, or a birthday, says nothing about the list.
+    ["Tickets", "/tickets", list(["No", "Subject"], (i) => [`K${i}`, i ? "Printer" : `Outage on ${ago(0)}`], "1–20 of 4,512"), "used"],
+    ["Applicants", "/applicants", list(["No", "Born"], (i) => [`A${i}`, day(9000 + i)], "20 applicants"), "used"],
+  ]);
+  assert.equal(site.row("Orders").feature.usage, "daily");
 });
 
 test("each entry under a menu heading belongs to that part, however the menu is built", async () => {
@@ -449,10 +469,66 @@ test("an entry after a closed part, or under the app's own name, belongs to no p
   }));
 });
 
-test("everything under a heading for recent things is left alone", async () => {
+test("a part is not offered for cancelling when a menu entry near it cannot be placed", async () => {
+  const link = (name) => `<a href="/${name.toLowerCase()}">${name}</a>`;
+  const li = (...names) => names.map((name) => `<li>${link(name)}</li>`).join("");
+  const title = `<li class="title">Sales</li>`;
+  const flat = `<h4>Sales</h4>${link("Quotes")}${link("Orders")}`;
+  const used = ["Invoices", "Payments"];
+  const menus = {
+    "an entry with entries below it": `<ul>${title}${li("Quotes")}<li>${link("Orders")}<ul>${li("Bills")}</ul></li>${li("Payments")}</ul>`,
+    "an entry with a second link": `<ul>${title}${li("Quotes")}<li>${link("Orders")}<a href="/orders/new">+</a></li>${li("Invoices")}</ul>`,
+    "a divider": `<ul>${title}${li("Quotes", "Orders")}<li class="divider"></li>${li("Invoices")}</ul>`,
+    "a fold of recent things": `<ul>${title}${li("Quotes", "Orders")}<li><button>Recent</button></li>${li("Invoices", "Payments")}</ul>`,
+    "a counter": `${flat}<span class="badge">3</span>${link("Invoices")}`,
+    "a badge with a word": `${flat}<span class="badge">New</span>${link("Invoices")}${link("Payments")}`,
+    "an entry in a box": `${flat}<div>${link("Invoices")}<span>New</span></div>`,
+    "a button between entries": `${flat}<button>Add order</button>${link("Invoices")}${link("Payments")}`,
+    "an entry that is a plain button": `${flat}<button>Invoices</button>`,
+    "an entry beside one with a list of its own": `<h4>Sales</h4><div>${link("Quotes")}<ul>${li("Orders")}</ul></div><div>${link("Invoices")}</div>`,
+    "a list beside an entry with a list of its own": `<h4>Sales</h4><div>${link("Quotes")}<ul>${li("Orders")}</ul></div><ul>${li("Invoices")}</ul>`,
+    "a menu that opens with a click": `${flat}<button aria-haspopup="menu">Invoices</button>`,
+    "a menu in a list that opens with a click": `<ul>${title}${li("Quotes", "Orders")}<li><button aria-haspopup="menu">Invoices</button></li></ul>`,
+    "an entry with no address": `<ul>${title}${li("Quotes", "Orders")}<li><div role="menuitem">Invoices</div></li></ul>`,
+  };
+  const work = (name) => (used.includes(name) ? table(["No", "Created"], rows(20, (i) => [`N${i}`, day(i)])) : `<p>No ${name.toLowerCase()} yet</p>`);
+  const scanMenu = (menu) => {
+    const names = ["Quotes", "Orders", "Bills", ...used].filter((name) => menu.includes(`"/${name.toLowerCase()}"`));
+    const nav = `<nav>${link("Home")}${menu}</nav>`;
+    const answers = Object.fromEntries(names.filter((name) => !used.includes(name)).map((name) => [`/${name.toLowerCase()}`, "fine"]));
+    return scanSite({ "/home": nav, ...Object.fromEntries(names.map((name) => [`/${name.toLowerCase()}`, `${nav}<main><h1>${name}</h1>${work(name)}</main>`])) }, { answers }).then((site) => ({ site, names }));
+  };
+  const offered = {};
+  await Promise.all(Object.entries(menus).map(async ([what, menu]) => {
+    const { site, names } = await scanMenu(menu);
+    for (const name of names) assert.equal(site.row(name)?.bucket, used.includes(name) ? "used" : "idle", `${what}: ${name}`);
+    offered[what] = site.audit.cancel.map((c) => c.what);
+  }));
+  assert.deepEqual(offered, Object.fromEntries(Object.keys(menus).map((what) => [what, []])));
+  // The same part is offered when the menu leaves no doubt.
+  for (const menu of [`${flat}<button>Add order</button>`, `<div>${flat}</div>${link("Invoices")}`, `${flat}<h4>Money</h4>${link("Invoices")}`, `<ul>${title}${li("Quotes", "Orders")}<li class="title">Money</li>${li("Invoices")}</ul>`, `<h4>Sales</h4><ul>${li("Quotes", "Orders")}</ul>${link("Invoices")}`]) {
+    assert.deepEqual((await scanMenu(menu)).site.audit.cancel.map((c) => c.what), ["Sales"], menu);
+  }
+});
+
+test("a heading for recent things hides no other part of the menu", async () => {
+  const li = (...names) => names.map((name) => `<li><a href="/${name.toLowerCase()}">${name}</a></li>`).join("");
+  const menus = [
+    `<ul>${li("Home", "Quotes")}<li><button aria-expanded="false">Favorites</button></li>${li("Orders", "Invoices")}</ul>`,
+    `<ul>${li("Home", "Quotes")}<li><span>Favorites</span><p>None yet</p></li>${li("Orders", "Invoices")}</ul>`,
+    `<ul>${li("Home", "Quotes")}</ul><h4>Recent</h4><ul><li><a href="/people/ottoline-vex">Ottoline Vex</a></li></ul><ul>${li("Orders", "Invoices")}</ul>`,
+  ];
+  await Promise.all(menus.map(async (inside) => {
+    const site = await scanSite(Object.fromEntries(["Home", "Quotes", "Orders", "Invoices"].map((name) => [`/${name.toLowerCase()}`, `<nav>${inside}</nav><h1>${name}</h1>`])));
+    assert.deepEqual(Object.values(site.scan.pages).map((p) => p.name).sort(), ["Home", "Invoices", "Orders", "Quotes"], inside);
+  }));
+});
+
+test("people under a heading for recent things are not opened or written down", async () => {
   const site = await scanSite({ "/home": `<nav><a href="/home">Home</a><a href="/orders">Orders</a><h4>Recent</h4><a href="/people/ottoline-vex">Ottoline Vex</a><a href="/people/perpetua-quill">Perpetua Quill</a></nav>`, "/orders": "<h1>Orders</h1>" });
   assert.deepEqual(site.asked.filter((url) => url.includes("people")), []);
   assert.deepEqual(site.names, {});
+  assert.equal(site.scan.recentLinks, 2, "the report says how many were left alone");
   assert.doesNotMatch(JSON.stringify(site.scan), /ottoline|perpetua/i);
 });
 

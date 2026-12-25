@@ -81,6 +81,7 @@ function limits(audit, scan, usage) {
   const asked = Object.keys(scan.asked || {}).length;
   if (asked) out.push(`${plural(asked, "menu entry", "menu entries")} ${asked === 1 ? "was" : "were"} not opened, because the name could be a feature or a customer. Say which in the side panel. If it shows no names, press “Find the names again”.`);
   if (scan.recordLinks) out.push(`${plural(scan.recordLinks, "link")} to single records, such as one customer, ${scan.recordLinks === 1 ? "was" : "were"} not opened.`);
+  if (scan.recentLinks) out.push(`${plural(scan.recentLinks, "link")} under a menu heading such as “Recent” or “Favorites” ${scan.recentLinks === 1 ? "was" : "were"} not opened. If one is a screen that is not in this report, open it yourself and use “Add the page I'm on”.`);
   const unnamed = audit.rows.filter((r) => r.name === NO_NAME).length;
   if (unnamed) out.push(`${plural(unnamed, "screen")} ${unnamed === 1 ? "has" : "have"} no name here, because the menu name could be a person's or a customer's. You can name ${unnamed === 1 ? "it" : "them"} in the side panel. If it shows no names, press “Find the names again”.`);
   if (reasons.length) out.push(`Left closed on purpose: ${reasons.join(", ")}.`);

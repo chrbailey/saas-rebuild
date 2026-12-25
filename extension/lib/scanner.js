@@ -223,7 +223,7 @@ function pageFrom(scan, item, facts, key) {
     blocks: [...(facts.blocks || [])], controls: facts.controls || [], lock: facts.lock || null, via: item.via || null,
     readAt: facts.at || null, hidden: facts.hidden, settled: facts.settled,
     tables: facts.tables.map((t) => ({
-      rows: t.rows, samples: t.samples, live: t.live || 0, freshest: t.freshest || null, total: t.total, more: Boolean(t.more), headers: t.headers.map(safeLabel).filter(Boolean),
+      rows: t.rows, samples: t.samples, live: t.live || 0, freshest: t.freshest || null, otherDate: t.otherDate || null, total: t.total, more: Boolean(t.more), headers: t.headers.map(safeLabel).filter(Boolean),
       columns: t.columns.map((c) => ({ ...c, header: safeLabel(c.header) || "Date" })),
     })),
   };
@@ -275,6 +275,7 @@ function record(scan, item, facts, context = {}) {
   const shut = facts.unopened.map(safeLabel).map((label) => (label && !label.includes("…") ? label : OTHER_MENU));
   scan.unopened = [...new Set([...scan.unopened, ...shut])].sort((a, b) => (a === OTHER_MENU) - (b === OTHER_MENU)).slice(0, 60);
   scan.partGroups = [...new Set([...scan.partGroups, ...(facts.partGroups || []).map(groupName)])].filter(Boolean);
+  scan.recentLinks = Math.max(scan.recentLinks || 0, facts.recentLinks || 0);
   takeLinks(scan, facts.links, page, context);
 }
 
@@ -364,7 +365,9 @@ export async function runScan(scan, driver, { onProgress = async () => {}, shoul
     if (!item) {
       // Before the last odd pages are given up, make sure the person is signed in.
       const why = held().find((entry) => entry.why)?.why;
-      if (why && asking(await driver.visit(front).catch(() => null))) { stop(why); break; }
+      let closed = false;
+      if (why && asking(await driver.visit(front).catch((error) => { closed = Boolean(error?.fatal); return null; }))) { stop(why); break; }
+      if (closed) { stop("tab-closed"); break; }
       for (const lost of scan.queue.filter((entry) => !entry.href)) {
         // Its address was not found again.
         take(lost);

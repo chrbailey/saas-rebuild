@@ -117,9 +117,9 @@ function readUse(page, { now, longLived, frame }) {
     const counted = { cadence: "rare", plane: "transactional", coverage: { kind: "point-in-time" }, measure: { metric: "record-count", value: real, unit: "records" }, records: real };
     const column = dated(["activity", "last-used"])[0];
     if (!column) {
-      const newest = tables.map((t) => t.freshest).filter(Boolean).sort().at(-1);
+      const newest = tables.map((t) => t.otherDate).filter(Boolean).sort().at(-1);
       // Every date is old, but the scan does not know what they are the dates of.
-      if (newest && !recent(newest) && recordsWork(page.name, page.key)) return none(`${base}. The newest date in this list is ${pretty(newest)}, and the scan cannot tell what that date stands for`, { records: real });
+      if (newest && !tables.some((t) => t.freshest && recent(t.freshest)) && recordsWork(page.name, page.key)) return none(`${base}. The newest date in this list is ${pretty(newest)}, and the scan cannot tell what that date stands for`, { records: real });
       return { state: "used", because: base, claim: `The list shows ${base}.`, ...counted };
     }
     const found = { records: real, newest: column.newest, oldest: isWhole(column.table) ? column.oldest : null };

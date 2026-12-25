@@ -112,7 +112,8 @@ old "last used" or "last activity" date counts as quiet.
 A part of the app is listed as one to stop paying for only when the scan is
 finished, every screen in it is idle, and you have answered that work would be
 fine without each one. A part is not listed when it has a link the scan left
-closed or could not follow, a name you have not checked, or a used page inside it.
+closed or could not follow, a name you have not checked, or a used page inside it,
+or when a menu entry stands among its own that the scan cannot place.
 
 A replacement leaves a feature out only when you say that work is fine without
 it. An idle feature that you say work needs stays on its job as something to

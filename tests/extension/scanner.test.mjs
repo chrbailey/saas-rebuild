@@ -210,6 +210,24 @@ test("one page that always looks like a sign-in or a robot check is passed over"
   assert.equal(scan.queue.length, 3);
 });
 
+test("a tab that closes during the last look at the front page leaves the odd page waiting", async () => {
+  const pages = { "/home": facts("/home", { links: nav(["/vault", "Vault"], ["/orders", "Orders"]) }), "/vault": facts("/vault", { login: true }) };
+  const { driver } = app(pages);
+  const scan = await runScan(start(), driver, quick);
+  assert.equal(scan.status, "signed-out");
+  // The person signs in again. The other page reads well, and then the tab is closed.
+  delete scan.queue;
+  scan.queue = [{ href: HOST + "/vault", key: "/vault", label: "Vault", group: "", area: "nav" }];
+  const closing = { async visit(url) {
+    if (url === HOST + "/") throw Object.assign(new Error("The scan tab was closed."), { fatal: true });
+    return driver.visit(url);
+  } };
+  scan.queue[0].asked = true;
+  await runScan(scan, closing, quick);
+  assert.equal(scan.status, "tab-closed");
+  assert.deepEqual([scan.pages["/vault"], scan.queue.length], [undefined, 1]);
+});
+
 test("waiting addresses that were lost at a restart are found again from the front page", async () => {
   const links = nav(["/orders", "Orders"], ["/bills", "Bills"]);
   const { driver } = app({ "/home": facts("/home", { links }), "/": facts("/home", { links }) });

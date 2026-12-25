@@ -23,8 +23,8 @@ that failed first.
 | Fault | What it could cost | Fixed by |
 |---|---|---|
 | Closing the scan tab while a page was being read lost that page | A gap in the report that **Continue** never filled | The page stays in the queue |
-| Dates under "Issued", "Paid" and similar headings were ignored | Invoices three years old were shown as used | Those headings are read when the column holds dates. Old dates under an unknown heading now mean "not yet known" |
-| In menus that are not lists, only the first entry kept its section | No suggestion to stop paying for an unused part | Every entry below a heading gets that section |
+| Dates under "Issued", "Paid" and similar headings were ignored | Invoices three years old were shown as used | Headings that date finished work are read when every row holds a date. Old dates under any other heading now mean "not yet known" |
+| In menus that are not lists, only the first entry kept its section | No suggestion to stop paying for an unused part | Every entry below a heading gets that section. If an entry among them cannot be placed, the part is never suggested |
 | Messages appeared at the top while the button was far below | A refused file looked as if nothing had happened | The panel scrolls to the message |
 
 ## Decisions
@@ -48,6 +48,10 @@ that failed first.
 
 - A green suite in a prepared browser is not a run of the product. Use the recipe
   after each change under `extension/`.
+- Have a fix reviewed by someone who did not write it. The first version of the
+  menu fix passed all its tests, and could have suggested to stop paying for a part
+  with a screen in daily use. The review found that by running odd menus through
+  it, and those menus are tests now.
 - Saved evidence has to reach the verdict. The scan had already stored the newest
   date in the invoice list, and the rule that judged the list did not look at it.
 

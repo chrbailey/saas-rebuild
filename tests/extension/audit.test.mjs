@@ -60,11 +60,12 @@ test("records with nothing new for over a year are idle, but not called never us
 });
 
 test("old dates under a heading the scan does not know are told, not passed over", () => {
-  const old = { ...list(20, 20), freshest: "2023-12-20" };
+  const old = { ...list(20, 20), freshest: "2023-12-20", otherDate: "2023-12-20" };
   const row = one(page("Invoices", "/invoices", { tables: [old] }));
   assert.equal(row.bucket, "unknown");
   assert.match(row.because, /newest date in this list is Dec 20, 2023/);
   assert.equal(one(page("Invoices", "/invoices", { tables: [{ ...old, freshest: "2026-12-01" }] })).bucket, "used");
+  assert.equal(one(page("Invoices", "/invoices", { tables: [{ ...old, otherDate: null }] })).bucket, "used", "a date in a title is not a date of the list");
   assert.equal(one(page("Customers", "/customers", { tables: [old] })).bucket, "used", "old dates are normal on a list of people");
 });
 
