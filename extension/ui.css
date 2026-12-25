@@ -13,7 +13,7 @@ p{margin:8px 0}
 .sub{color:var(--mute)}
 section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px;margin-top:16px}
 .panel section{padding:16px}
-.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:20px}
+.tiles{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:12px;margin-top:20px}
 .tile{background:var(--card);border:1px solid var(--line);border-top:4px solid var(--mute);border-radius:12px;padding:14px 16px}
 .tile b{display:block;font-size:36px;line-height:1.15}
 .tile.used{border-top-color:var(--used)}.tile.idle{border-top-color:var(--idle)}.tile.unknown{border-top-color:var(--wait)}.tile.jobs{border-top-color:var(--accent)}
@@ -50,6 +50,6 @@ progress{width:100%;height:8px;accent-color:var(--accent);margin-top:10px}
 .offer{border:2px solid var(--accent)}
 footer{color:var(--mute);font-size:14px;margin-top:20px}
 [hidden]{display:none!important}
-@media(max-width:640px){.tiles{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:640px){.tiles{grid-auto-flow:row;grid-template-columns:repeat(2,1fr)}}
 @page{margin:14mm}
 @media print{:root{--bg:#fff;--card:#fff;--ink:#000;--mute:#444;--line:#ccc}main{max-width:none;padding:0}.noprint{display:none!important}section{border:0;padding:0;margin-top:22px;break-inside:auto}.job,tr,.tile,.offer{break-inside:avoid}.offer{padding:14px}h2,h3{break-after:avoid}}

@@ -51,6 +51,8 @@ the scan opens its app as a screen of its own.
 - **Nothing here is called idle,** and no part is offered as one to stop paying
   for. SAP can leave out rows that your sign-in may not see, without saying so,
   and a launchpad shows only the apps that your roles include.
+- **Nothing is suggested as a replacement.** The report says what is used and what
+  is not yet known, and leaves out the replacement cards and the plan below.
 - **The scan leaves tracks.** It opens apps as you, so SAP's own usage logs can
   show those visits. Note the time, so you can leave them out there.
 

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { makeBundle, toCsv } from "../../extension/lib/bundle.js";
 import { buildAudit } from "../../extension/lib/evidence.js";
 import { draftPlan, planInput, planRequest } from "../../extension/lib/plan.js";
 import { mergeUsage } from "../../extension/lib/recording.js";
@@ -94,6 +95,28 @@ test("the report names the forms it left closed, and each settings screen once",
   const html = renderReport({ audit: buildAudit({ scan: read }), scan: read });
   assert.match(html, /open a form for adding or importing[^<]*: Create purchase order\./);
   assert.match(html, /Settings screens found<\/h2><p>Home<\/p>/);
+});
+
+test("nothing is suggested in place of the apps on an SAP launchpad", () => {
+  const flp = "/sap/bc/ui2/flp";
+  const orders = page("Manage Purchase Orders", `${flp}#/purchase-order-manage`, { group: "Purchasing", tables: [list(1204, 25, dates("2026-12-22", "2026-11-30", 18))] });
+  const look = (params) => {
+    const read = scanOf([orders], { params });
+    const result = buildAudit({ scan: read, answers: { [orders.key]: "stops" } });
+    const file = makeBundle({ scan: read, usage: null, audit: result });
+    return { html: renderReport({ audit: result, scan: read, interactive: true }), csv: toCsv(result), file: JSON.stringify(file), used: result.counts.used };
+  };
+  const other = look({});
+  assert.match(other.html, /What should replace it.*One small app for manage Purchase Orders/s);
+  assert.match(other.csv + other.file, /Small app.*One small app/s);
+  const sap = look({ [flp]: ["#app"] });
+  assert.equal(sap.used, 1);
+  assert.doesNotMatch(sap.html, /replace|small app|whole job/i);
+  assert.doesNotMatch(sap.csv, /Small app|Purchase to payment/);
+  assert.doesNotMatch(sap.file, /small app/i);
+  // What was found, and the answer that goes into the table and the audit file, stay.
+  assert.match(sap.html, /Manage Purchase Orders.*data-answer=/s);
+  assert.match(sap.csv, /Manage Purchase Orders,Purchasing,Used,.*,Yes,/);
 });
 
 test("a link that sounded like an action is named, so a real feature is not lost", () => {

@@ -306,7 +306,8 @@ export function buildAudit({ scan, usage = null, answers = {} }) {
   const seats = pages.filter((p) => p.type === "billing").flatMap((p) => p.seats || []).filter((s) => s.total >= s.used);
   const count = (bucket) => rows.filter((r) => r.bucket === bucket).length;
   return {
-    rows, interviews, people, seats, jobs: buildJobs(rows), ...cancelCandidates(rows, seats, scan),
+    // Tiles are parts of one large system, and their names alone cannot say what could stand in for one.
+    rows, interviews, people, seats, launchpad: sap, jobs: sap ? [] : buildJobs(rows), ...cancelCandidates(rows, seats, scan),
     logs: pages.filter((p) => p.type === "log" && p.status === "opened").map((p) => p.name),
     counts: { used: count("used"), idle: count("idle"), unknown: count("unknown"), settings: count("settings"), notInPlan: count("not-in-plan") },
   };

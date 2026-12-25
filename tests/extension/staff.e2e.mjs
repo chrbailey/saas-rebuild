@@ -236,6 +236,27 @@ test("two open reports share their answers, and neither loses one", async () => 
   await panel.close();
 });
 
+test("the report of an SAP launchpad offers no plan to replace it", async () => {
+  const panel = await run.openPanel();
+  const orders = page("Manage Purchase Orders", "/flp#/purchase-order-manage", { tables: [list(9, 9)] });
+  const open = async (params) => {
+    const scan = { ...scanOf([orders], { params }), scope: scopeFor(app.url, null) };
+    await panel.evaluate(({ key, value }) => chrome.storage.local.set({ [key]: value }), { key: `scan:${app.host}`, value: scan });
+    return run.openReport();
+  };
+  const other = await open({});
+  assert.equal(await other.isVisible("#plan"), true);
+  await other.close();
+  const sap = await open({ "/flp": ["#app"] });
+  assert.equal(await sap.isVisible('[data-do="html"]'), true, "the report can be saved");
+  assert.equal(await sap.isVisible("#plan"), false);
+  await sap.selectOption("[data-answer]", "stops");
+  await sap.waitForFunction(() => document.querySelector("[data-answer]").value === "stops");
+  assert.doesNotMatch(await sap.innerText("main"), /replac/i);
+  await sap.close();
+  await panel.close();
+});
+
 test("an answer stays with its page when the page gets a new key", async () => {
   const panel = await run.openPanel();
   const kept = await panel.evaluate(async () => {

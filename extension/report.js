@@ -37,7 +37,8 @@ function draw() {
   audit = buildAudit({ scan, usage, answers });
   $("report").innerHTML = view(true);
   $("input").textContent = planInput({ audit, scan, usage });
-  $("save").hidden = $("plan").hidden = false;
+  $("save").hidden = false;
+  $("plan").hidden = audit.launchpad;
   document.title = fileName("AUDIT", host, "pdf").replace(/\.pdf$/, "");
   if (focused) [...document.querySelectorAll("[data-answer]")].find((el) => el.dataset.answer === focused)?.focus({ preventScroll: true });
   scrollTo(0, top);
