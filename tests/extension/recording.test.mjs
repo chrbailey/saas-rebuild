@@ -3,7 +3,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { addEvent, makeSetup, makeUsageFile, mergeUsage, readSetup, readUsageFile, startLog, turn } from "../../extension/lib/recording.js";
-import { screenKey } from "../../extension/lib/routes.js";
+import { learnParams, screenKey } from "../../extension/lib/routes.js";
 import { safePath } from "../../extension/lib/words.js";
 import { buildAudit } from "../../extension/lib/evidence.js";
 import { page, scanOf } from "./helpers.mjs";
@@ -236,6 +236,30 @@ test("staff use counts for a tile only when they opened that tile's own app and 
   const opens = (name) => rows.find((r) => r.name === name)?.recorded?.opens || 0;
   assert.deepEqual(["Manage Suppliers", "Display Sales Order", "Manage Purchase Orders", "Late Purchase Orders"].map(opens), [1, 0, 1, 0], JSON.stringify(rows.map((r) => [r.name, r.key, r.recorded?.opens])));
   assert.equal(opens("Create purchase order"), 0, "another app that has no listed name is not this form");
+});
+
+test("one tile is enough to tell what it opens from everything else that its app can open", () => {
+  const flp = "https://app.example.com/sap/bc/ui2/flp";
+  const gui = "https://app.example.com/sap/bc/gui/sap/its/webgui";
+  const report = (name) => `${flp}#Shell-startGUI?sap-ui2-tcode=*SA38%20RS38M-PROGRAMM=${name}${"%20S_BUKRS-LOW=1000%20S_WERKS-LOW=2000%20S_GJAHR-LOW=2026".repeat(2)}`;
+  for (const [own, other] of [
+    [`${flp}#Shell-startGUI?sap-ui2-tcode=VA05`, `${flp}#Shell-startGUI?sap-ui2-tcode=ME23N`],
+    [`${flp}#Shell-startWDA?sap-ui2-wd-appl=S_EPM&sap-ui2-wd-conf-id=ORDERS`, `${flp}#Shell-startWDA?sap-ui2-wd-appl=S_EPM&sap-ui2-wd-conf-id=STOCK`],
+    [`${flp}#KPI-analyze?EvaluationId=.E.1`, `${flp}#KPI-analyze?EvaluationId=.E.2`],
+    [report("ZORDERS"), report("ZSTOCK")], [report("ZORDERS"), `${flp}#Shell-startGUI?sap-ui2-tcode=ME23N`],
+    [`${gui}?~transaction=VA05`, `${gui}?~transaction=ME23N`],
+  ]) {
+    const app = own.startsWith(flp);
+    const params = learnParams([{ href: own, text: "Display Sales Orders", area: "nav", tile: true, app, route: app }], new Set());
+    const found = { ...scanOf([page("Display Sales Orders", screenKey(own, { params }))]), params };
+    const opens = (url) => {
+      const log = startLog(readSetup(JSON.stringify(makeSetup({ scan: found, now: NOW })), NOW), { role: "Sales", code: "abcd1234", now: NOW });
+      addEvent(log, { kind: "open", url, at: new Date(NOW) });
+      const { rows } = buildAudit({ scan: found, usage: mergeUsage([readUsageFile(JSON.stringify(makeUsageFile(log, NOW)), found)]) });
+      return rows.find((r) => r.name === "Display Sales Orders").recorded?.opens || 0;
+    };
+    assert.deepEqual([opens(own), opens(other)], [1, 0], `${own}\n${other}`);
+  }
 });
 
 test("records opened by staff count for their list, also where its address is kept as a code", () => {

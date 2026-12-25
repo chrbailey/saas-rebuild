@@ -230,6 +230,23 @@ test("each tile of one app with another transaction or filter is a screen of its
   assert.equal(at("#PurchaseOrder-manage?Status=late&/?sap-iapp-state=TAS1"), keys[3]);
 });
 
+test("many records opened from a list in a launchpad's app are one screen", () => {
+  const params = learnParams([...tiles(["#Order-manage", "Manage Orders"], ["#Shell-startGUI?sap-ui2-tcode=VA05", "Display Sales Orders"]), ...[1, 2].map((n) => ({ href: `${FLP}#Order-display?Order=450000000${n}`, text: `450000000${n}`, area: "main", app: true, route: true }))], new Set());
+  assert.equal(screenKey(FLP + "#Order-display?Order=4500000001", { params }), screenKey(FLP + "#Order-display?Order=4500000002", { params }));
+  const va03 = ["VA03", "*VA03%20VBAK-VBELN=4500000001", "*VA03 VBAK-VBELN=4500000002;"];
+  assert.equal(new Set(va03.map((code) => screenKey(`${FLP}#Shell-startGUI?sap-ui2-tcode=${code}`, { params }))).size, 1, "the order it starts with is no other transaction");
+  assert.equal(new Set(va03.map((code) => screenKey(`https://erp.example.com/sap/bc/gui/sap/its/webgui?~transaction=${code}`))).size, 1);
+});
+
+test("a launchpad address keeps no key or token, whatever a setup file asks for", () => {
+  const params = { "/sap/bc/ui2/flp": ["#app", "token", "sap-access"] };
+  assert.equal(screenKey(FLP + "#Order-manage?token=quillfeather&sap-access=quillfeather", { params }), "/sap/bc/ui2/flp#/order-manage");
+});
+
+test("the transaction in an address names a screen, and does not ask for part of a list", () => {
+  assert.equal(asksForPart("https://erp.example.com/sap/bc/gui/sap/its/webgui?~transaction=VA05"), false);
+});
+
 test("the home page of a launchpad has one key, with or without its own address", () => {
   const params = { "/sap/bc/ui2/flp": ["#app"], "/site": ["#app"] };
   for (const home of ["", "#Shell-home", "#Shell-home?x=1"]) assert.equal(screenKey(FLP + home, { params }), "/sap/bc/ui2/flp", home);

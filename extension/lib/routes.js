@@ -147,15 +147,20 @@ function pathKey(path, accounts) {
 const SCREEN_ID = /^(menu|action|module|view|screen|page)_?id$/i;
 // Filters, sorting, paging, people, and bookkeeping never make a new screen.
 const SAME_SCREEN = /^(status|state|sort.*|order|order_?by|dir|direction|filters?|q|query|search|date.*|sap-.*|from|to|since|until|period|range|lang.*|locale|theme|page_?(no|num|number|size)|per_?page|limit|offset|cursor|start|ref|referrer|source|src|whence|sc|ts?|v|utm_.*|return.*|redirect.*|next|back|continue|owner|assignee|user|email|contact|customer|.*(token|secret|session|csrf|xsrf|auth|signature|key))$/i;
-/** Every classic transaction of SAP has the same address, with another "?~transaction=VA05". */
-export const TRANSACTION = "~transaction";
+/** Every classic app of SAP has the same address, with another one of these. So they always count, also when there is one tile. */
+const SAP_APP = /^(~transaction|sap-ui2-(tcode|wd-appl|wd-conf-id))$/;
+/** "*VA03 VBAK-VBELN=4711" is the transaction VA03, and "with" what it starts: often one record. */
+const startsWith = (params) => [...params].flatMap(([name, value]) => {
+  const [, app, rest] = (SAP_APP.test(name.toLowerCase()) && value.match(/^\*?([^\s;]+)[\s;]*([^]*)$/)) || [];
+  return app ? [[name, app], ...(rest ? [["with", rest]] : [])] : [[name, value]];
+});
 /** Could this parameter tell screens apart, once a menu shows two entries that differ in it? */
-const canTell = (name) => name === TRANSACTION || /^[a-z][\w.-]{0,39}$/.test(name) && !SAME_SCREEN.test(name) && (!/^([a-z]+_?)?id$/.test(name) || SCREEN_ID.test(name));
+const canTell = (name) => /^[a-z][\w.-]{0,39}$/.test(name) && !SAME_SCREEN.test(name) && (!/^([a-z]+_?)?id$/.test(name) || SCREEN_ID.test(name));
 /**
- * The same for what a tile of a launchpad starts with. "Late orders" can be the orders app with
- * ?Status=late, and every classic transaction is one app with another ?sap-ui2-tcode.
+ * The same for what a tile of a launchpad starts with: "Late orders" can be the orders app with
+ * ?Status=late. One tile is enough to show it, because its app can start in other ways too.
  */
-const tileCanTell = (name) => /^[a-z][\w.-]{0,39}$/.test(name) && (/^sap-ui2-(tcode|wd-appl)$/.test(name) || !/^sap-|token|secret|session|csrf|xsrf|auth|signature/.test(name));
+const tileCanTell = (name) => /^[a-z][\w.-]{0,39}$/.test(name) && !/^sap-|token|secret|session|csrf|xsrf|auth|signature/.test(name);
 
 /**
  * The parts of a key: where it is, what tells it apart, and what could do so but
@@ -177,20 +182,22 @@ function readRoute(url, accounts, params, scope) {
   const kept = [];
   const left = {};
   const text = (value) => value.toLowerCase().replace(/[^\p{L}\p{N}_-]+/gu, "-");
+  // Two tiles can open one app with two numbers, and a number can be that of a record.
+  const coded = (value) => (/\d/.test(value) || value.length > 80 ? code(text(value)) : text(value));
   if (told.includes(APP)) {
     // The address before "#" is that of the launchpad itself, so its own parameters name no screen.
     const intent = intentOf(u);
     if (!intent || isHome(intent)) return { at, path: full(key), kept, left, query: [] };
     // A company can put a number in the name of its own app: "#ZBonus4711-run" is no record.
     key += "#/" + intent.app.toLowerCase();
-    for (const [raw, value] of intent.params) {
+    const query = startsWith(intent.params);
+    for (const [raw, value] of query) {
       const name = raw.toLowerCase();
-      if (!value || value.length > 80 || !tileCanTell(name)) continue;
-      // Two tiles can open one app with two numbers, and a number can be that of a record.
-      const part = `${name}=${/\d/.test(value) ? code(text(value)) : text(value)}`;
-      if (told.includes(name)) kept.push(part); else left[name] = part;
+      if (!value || !(SAP_APP.test(name) || tileCanTell(name))) continue;
+      const part = `${name}=${coded(value)}`;
+      if (SAP_APP.test(name) || told.includes(name)) kept.push(part); else left[name] = part;
     }
-    return { at, path: full(key), kept, left, query: [...intent.params] };
+    return { at, path: full(key), kept, left, query };
   }
   // "/app#invoices" is a screen only where the menu itself uses such addresses.
   if (plainHash(u)) {
@@ -198,18 +205,20 @@ function readRoute(url, accounts, params, scope) {
     if (told.includes("#")) key += part; else left["#"] = part;
   }
   let record = false;
-  for (const [raw, value] of paramsOf(u)) {
+  const query = startsWith(paramsOf(u));
+  for (const [raw, value] of query) {
     const name = raw.toLowerCase();
     const part = `${name}=${text(value)}`;
     const short = value && value.length <= 80;
-    if (name === "rectype" && /^\d{1,6}$/.test(value)) kept.push(`rectype=${value}`);
+    if (SAP_APP.test(name) && value) kept.push(`${name}=${coded(value)}`);
+    else if (name === "rectype" && /^\d{1,6}$/.test(value)) kept.push(`rectype=${value}`);
     else if (VIEW_PARAMS.has(name) && /^[a-z][a-z_-]{1,30}$/i.test(value)) kept.push(`${name}=${value.toLowerCase()}`);
     else if (told.includes(name) && short) kept.push(part);
     else if (/^([a-z]+_?)?id$/i.test(name) && !OWNER_ID.test(name) && value) record = true;
     else if (canTell(name) && short) left[name] = part;
   }
   if (record) kept.push(":id");
-  return { at, path: full(key), kept, left, query: paramsOf(u) };
+  return { at, path: full(key), kept, left, query };
 }
 const joinKey = (path, kept) => path + (kept.length ? "?" + [...kept].sort((a, b) => (a === ":id") - (b === ":id") || (a < b ? -1 : 1)).join("&") : "");
 
@@ -240,14 +249,15 @@ export function learnParams(links, accounts, params = {}, scope = null) {
     if (!u || area !== "nav" || !/\p{L}{2}/u.test(text) || /^(next|prev(ious)?|first|last)\b/i.test(text)) continue;
     const path = maskKey(routeKey(href, accounts, {}, scope).split("?")[0]);
     if (!groups.has(path)) groups.set(path, []);
-    groups.get(path).push({ text, intent, hash: route && !intent ? plainHash(u) : "", values: new Map([...(intent ? intent.params : paramsOf(u))].map(([name, value]) => [name.toLowerCase(), value])) });
+    groups.get(path).push({ text, intent, hash: route && !intent ? plainHash(u) : "", values: new Map(startsWith(intent ? intent.params : paramsOf(u)).map(([name, value]) => [name.toLowerCase(), value])) });
   }
   for (const [path, entries] of groups) {
-    if (new Set(entries.map((e) => e.text)).size < 2) continue;
-    let names = [...new Set(entries.flatMap((e) => [...e.values.keys()]))].filter((name) => (entries.some((e) => e.intent) ? tileCanTell : canTell)(name) && new Set(entries.map((e) => e.values.get(name) || "")).size > 1);
+    const tiles = entries.some((e) => e.intent);
+    if (!tiles && new Set(entries.map((e) => e.text)).size < 2) continue;
+    let names = [...new Set(entries.flatMap((e) => [...e.values.keys()]))].filter((name) => (tiles ? tileCanTell(name) : canTell(name) && new Set(entries.map((e) => e.values.get(name) || "")).size > 1));
     // "?open=12" beside a customer's name is a record in a side column, not a menu entry. A tile always is one.
     const feature = ({ text }) => !/\d/.test(text) && text.split(/[^\p{L}]+/u).some((word) => word.length > 1 && knownWord(word));
-    const records = (name) => !SCREEN_ID.test(name) && entries.every((e) => /^\d*$/.test(e.values.get(name) || "")) && entries.filter(feature).length < entries.length / 2 && !entries.some((e) => e.intent);
+    const records = (name) => !SCREEN_ID.test(name) && entries.every((e) => /^\d*$/.test(e.values.get(name) || "")) && entries.filter(feature).length < entries.length / 2 && !tiles;
     names = names.filter((name) => !records(name));
     if (new Set(entries.map((e) => e.hash)).size > 1) names.push("#");
     if (names.length) learned[path] = [...new Set([...(learned[path] || []), ...names])];
@@ -256,7 +266,7 @@ export function learnParams(links, accounts, params = {}, scope = null) {
 }
 
 // These say how a list is drawn or where the reader came from, not what is on it.
-const BOOKKEEPING = /^(sap-.*|sort.*|order|order_?by|dir|direction|page|page_?(no|num|number|size|index)|p|per_?page|limit|offset|cursor|start|lang.*|locale|theme|ref|referrer|src|whence|sc|ts?|v|version|utm_.*|_gl|return.*|redirect.*|next|back|continue|layout|display|cids|model|view_?type|module|app|script|deploy|compid|rectype|(menu|action|page)(_?id)?|(account|org|organization|tenant|portal|workspace|company|realm)(_?id)?|.*(token|secret|session|csrf|xsrf|auth|signature|key))$/i;
+const BOOKKEEPING = /^(sap-.*|~transaction|sort.*|order|order_?by|dir|direction|page|page_?(no|num|number|size|index)|p|per_?page|limit|offset|cursor|start|lang.*|locale|theme|ref|referrer|src|whence|sc|ts?|v|version|utm_.*|_gl|return.*|redirect.*|next|back|continue|layout|display|cids|model|view_?type|module|app|script|deploy|compid|rectype|(menu|action|page)(_?id)?|(account|org|organization|tenant|portal|workspace|company|realm)(_?id)?|.*(token|secret|session|csrf|xsrf|auth|signature|key))$/i;
 const PICKS = /(stage|status|state|region|owner|assign|category|priority|source|channel|team|filter|query|search|tag|segment|date|period|year|month)/i;
 const WHOLE_VIEW = /^(all|any|list|table|grid|board|kanban|cards?|default|index|main|overview|0|false|no)$|(^|[-_])all($|[-_])/i;
 
