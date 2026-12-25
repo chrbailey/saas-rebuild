@@ -12,6 +12,8 @@ load it from a folder:
 1. Download this repository (**Code**, then **Download ZIP**) and unzip it.
 2. Open `chrome://extensions` and turn on **Developer mode**.
 3. Click **Load unpacked** and choose the `extension` folder.
+4. Click the puzzle piece at the top right of Chrome, then the pin beside
+   **SaaS Usage Audit**. Its icon now stays in the toolbar.
 
 ## Run an audit
 
@@ -96,8 +98,9 @@ the two versions on generated cases.
 - **Not yet known:** everything else. Examples are a board of cards, a list with a
   filter or a control the scan does not recognise, a screen that waits for a
   search, a queue that can be empty because the work is done, a list that does not
-  say how long it is, a page that did not load fully, a row with no date, or a
-  date the scan cannot read. Being set up is not proof of use, and a few quiet
+  say how long it is, a page that did not load fully, a row with no date, a
+  date the scan cannot read, or a list of work that shows only old dates under a
+  heading the scan does not know. Being set up is not proof of use, and a few quiet
   weeks are not proof of the opposite.
 
 The report says that a person never signed in only when the app itself says
@@ -109,7 +112,8 @@ old "last used" or "last activity" date counts as quiet.
 A part of the app is listed as one to stop paying for only when the scan is
 finished, every screen in it is idle, and you have answered that work would be
 fine without each one. A part is not listed when it has a link the scan left
-closed or could not follow, a name you have not checked, or a used page inside it.
+closed or could not follow, a name you have not checked, or a used page inside it,
+or when a menu entry stands among its own that the scan cannot place.
 
 A replacement leaves a feature out only when you say that work is fine without
 it. An idle feature that you say work needs stays on its job as something to
@@ -158,6 +162,7 @@ node --test tests/extension/*.e2e.mjs
 
 The second set needs a browser. It runs the real extension against a fictional
 app with planted customer names, links that would do damage, and known answers.
-It also reads a set of page layouts that are easy to get wrong, and tries an app
+It also reads a set of page layouts that are easy to get wrong and 1,500 random
+menus with a known answer, and tries an app
 with its own background worker, an app that saves while its page closes, a second
 window, and a browser restart.

@@ -69,6 +69,31 @@ inBrowser("a scan stopped by a sign-out goes on after signing in", async (run, a
   await panel.close();
 });
 
+inBrowser("closing the scan tab while a page is being read loses no page", async (run, app) => {
+  const panel = await run.openPanel();
+  const key = `scan:${app.host}`;
+  // An empty list is looked at twice, some time apart, so the tab closes in between.
+  const reading = new Promise((resolve) => {
+    run.context.on("page", (tab) => tab.on("load", () => { if (tab.url().endsWith("/quotes")) setTimeout(() => tab.close().then(resolve), 300); }));
+  });
+  await startScan(panel);
+  await reading;
+  await finished(panel);
+  const stopped = await stored(panel, key);
+  assert.equal(stopped.status, "tab-closed");
+  assert.equal(stopped.pages["/quotes"], undefined, "the page did not fail, it was not read yet");
+  assert.ok(stopped.queue.some((item) => item.key === "/quotes"));
+  run.context.removeAllListeners("page");
+  await panel.click('[data-do="continue"]');
+  await panel.waitForSelector("progress");
+  await finished(panel);
+  const scan = await stored(panel, key);
+  assert.equal(scan.status, "done");
+  assert.equal(scan.pages["/quotes"].status, "opened");
+  assert.deepEqual(names(scan), everything);
+  await panel.close();
+});
+
 inBrowser("closing the panel in the middle loses no page and gives editing back", async (run, app) => {
   let panel = await run.openPanel();
   const key = `scan:${app.host}`;

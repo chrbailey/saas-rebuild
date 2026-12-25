@@ -60,18 +60,90 @@ export async function extractPage(options = {}) {
   const ROW = "tbody tr,[role=row],[role=listitem] article,[role=gridcell]";
   const RECENTS = /\b(recent|recently|favou?rites?|pinned|starred|bookmarks?|last viewed|jump back|continue where)\b/i;
 
-  /** The heading a menu entry sits under: "Sales" for Sales > Invoices. */
-  function group(el) {
+  const BUTTON = "button,[role=button],[role=menuitem],[role=tab],[aria-haspopup],[aria-expanded],summary";
+  const LIST = "ul,ol,menu,[role=menu],[role=list],[role=group]";
+  // Buttons that do something here, and open no screen.
+  const ACTS = /^\W*(add|new|create|collapse|hide|close|search|filter|sort|edit|pin|toggle)\b/i;
+  /** Whether a box beside a menu entry is an entry of the same kind, and not a list or a part of its own. */
+  function alike(el, node) {
+    if (el.localName !== node.localName || el.matches(LIST)) return false;
+    const inside = el.querySelectorAll("a[href]").length;
+    return el.matches("a[href]") || inside === 1 || (inside > 1 && el.localName === "li");
+  }
+  /**
+   * What stands above a menu entry and can be its heading. Entries side by side share the
+   * one above the first. A button, a counter, or a badge below a heading does not replace it.
+   */
+  const maybe = new Set();
+  function above(node) {
+    let before = node.previousElementSibling;
+    for (let n = 0; before && n < 60 && alike(before, node); n += 1) before = before.previousElementSibling;
+    let button = null;
+    for (let n = 0; before && n < 10 && !before.matches("a[href]") && !before.querySelector("a[href]"); n += 1) {
+      const text = label(before);
+      const press = before.matches(BUTTON) ? before : before.querySelector(BUTTON);
+      // A list item that folds, or that says two things, is an entry of its own.
+      const entry = before.localName === "li" && (press || before.querySelector("ul,ol") || pieces(before).length > 1);
+      const open = press && (press.getAttribute("aria-expanded") === "true" || (visible(press) && !visible(node)));
+      const only = press && !open && label(press) === text;
+      if (!entry && !only && !(text && (!/\p{L}/u.test(text) || /^(new|beta)$/i.test(text)))) return before;
+      // With no heading above it, a button can be the heading of a part, or an entry.
+      if (only && !entry && !ACTS.test(text)) button = before;
+      before = before.previousElementSibling;
+    }
+    // Between two entries it is an entry too.
+    if (before && alike(before, node)) return null;
+    if (button) maybe.add(button);
+    return button;
+  }
+  /** The heading over a part of the page, and the text of it. */
+  function headOf(el, beside) {
     for (let node = el, n = 0; node && n < 6 && !node.matches("nav,aside,header,body"); node = up(node), n += 1) {
       const named = node !== el && node.getAttribute("aria-label");
-      if (named) return clean(named, 40);
-      const heading = node.previousElementSibling;
+      if (named) return { el: node, text: clean(named, 40) };
+      const heading = beside ? above(node) : node.previousElementSibling;
       if (heading && !heading.matches("a[href]") && !heading.querySelector("a[href],input,table")) {
         const text = label(heading);
-        if (text && text.length <= 40) return text;
+        if (text && text.length <= 40) return { el: heading, text };
       }
     }
-    return "";
+    return null;
+  }
+  const group = (el) => headOf(el, false)?.text || "";
+  /** Every entry of the menus with its heading. "Sales" for Sales > Invoices. */
+  const entries = [];
+  function place(el) {
+    const head = headOf(el, true);
+    entries.push({ el, head });
+    return head?.text || "";
+  }
+  /**
+   * The parts that may hold more than the entries placed under them: another entry
+   * stands among theirs, and no other heading comes between. Nothing can be said about all of such a part.
+   */
+  function unsureParts() {
+    const parts = new Map();
+    const own = new Map();
+    for (const { el, head } of entries) {
+      own.set(el, head?.el);
+      if (head && !parts.has(head.el)) parts.set(head.el, { text: head.text, members: [] });
+      if (head) parts.get(head.el).members.push(el);
+    }
+    const inOrder = [...new Set([...parts.keys(), ...own.keys()])].sort((one, two) => (one.compareDocumentPosition(two) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+    const closes = (next, head) => parts.has(next) && (/^h[1-6]$/.test(next.localName) || (next.localName === head.localName && next.className === head.className));
+    return inOrder.filter((head, place) => {
+      if (!parts.has(head)) return false;
+      if (maybe.has(head)) return true;
+      const { members } = parts.get(head);
+      let box = members[0];
+      while (box && (box.matches("a,li") || box.querySelectorAll("a[href]").length < 2 || !members.every((el) => box.contains(el)))) box = box.parentElement;
+      // A list ends where it is closed. A plain box below the heading can be one entry with a list of its own.
+      if (box && !box.matches(LIST) && !box.contains(head)) box = box.parentElement;
+      for (let n = place + 1; n < inOrder.length && !closes(inOrder[n], head); n += 1) {
+        if (own.has(inOrder[n]) && own.get(inOrder[n]) !== head && (!box || box.contains(inOrder[n]))) return true;
+      }
+      return false;
+    }).map((head) => parts.get(head).text);
   }
 
   const links = [];
@@ -83,8 +155,9 @@ export async function extractPage(options = {}) {
   for (const a of all("a[href],area[href]")) {
     if (closest(a, ROW)) { rowLinks += 1; continue; }
     const nav = Boolean(closest(a, NAV));
-    const heading = group(a);
-    if (RECENTS.test(heading)) { recentLinks += 1; continue; }
+    const heading = nav ? place(a) : "";
+    // What a person opened lately is no part of the app.
+    if (RECENTS.test(nav ? heading : group(a))) { recentLinks += 1; continue; }
     if (/^\s*(#!?|javascript:.*)?\s*$/i.test(a.getAttribute("href"))) {
       // "Sales" above its own submenu only folds it. "Pay runs" on its own opens a screen.
       const inner = a.nextElementSibling?.querySelector?.("a[href]") || a.parentElement?.matches("li") && a.parentElement.querySelectorAll("a[href]").length > 1;
@@ -94,7 +167,7 @@ export async function extractPage(options = {}) {
     // "#invoices" is a screen of its own in some apps, and a place on this page in others.
     const anchor = a.hash && !/^#!?\//.test(a.hash) && a.hash.length > 1 ? decodeURIComponent(a.hash.slice(1)) : "";
     const route = Boolean(anchor) && !document.getElementById(anchor) && !document.getElementsByName(anchor).length;
-    links.push({ href: a.href, text: label(a), area: nav ? "nav" : "main", group: nav ? heading : "", ...(route ? { route } : {}) });
+    links.push({ href: a.href, text: label(a), area: nav ? "nav" : "main", group: heading, ...(route ? { route } : {}) });
     if (links.length >= 4000) break;
   }
 
@@ -104,8 +177,11 @@ export async function extractPage(options = {}) {
     const next = panel || (el.localName === "summary" ? el.parentElement : el.nextElementSibling);
     if (next?.querySelector?.("a[href]") || el.getAttribute("aria-expanded") === "true") continue;
     const opens = el.hasAttribute("aria-haspopup") || el.hasAttribute("aria-expanded") || el.localName === "summary";
-    if (opens || el.matches("[role=menuitem],[role=tab]")) { unopened.push(label(el)); partGroups.push(group(el)); }
+    if (opens || el.matches("[role=menuitem],[role=tab]")) { unopened.push(label(el)); partGroups.push(place(el)); }
+    // A plain button can open a screen of the part it stands in. "Add order" and an icon do not.
+    else if (/\p{L}/u.test(label(el)) && !ACTS.test(label(el))) partGroups.push(place(el));
   }
+  partGroups.push(...unsureParts());
 
   // ---- dates
   const MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split(" ");
@@ -154,6 +230,8 @@ export async function extractPage(options = {}) {
     "\\b(?:an?|\\d+)\\s*(?:min(?:ute)?s?|m|h(?:ou)?rs?|h|days?|d|wks?|weeks?|w|mo(?:nth)?s?|y(?:ea)?rs?|y)\\s+ago\\b", "\\b(?:just now|today|yesterday)\\b",
   ].join("|"), "gi");
   const datesIn = (text) => [text, ...(text.match(DATES) || [])].flatMap((t) => [readDate(t, false), readDate(t, true), SHORT_AGO.test(t) ? now : null]).filter((d) => d !== null && Number.isFinite(d));
+  /** A cell that holds a date and nothing else, so no hours, and no title with a date in it. */
+  const isDate = (text) => Boolean(text.match(DATES)) && !text.replace(DATES, "").replace(/t?\d{1,2}:\d{2}(:\d{2}(\.\d+)?)?( ?[ap]\.?m\.?)?( ?(z|utc|gmt|[+-]\d{2}:?\d{2}))?/i, "").replace(/\b(at|on|mon|tue|wed|thu|fri|sat|sun)\b|[\s,.·|()–—-]/gi, "");
   /** The separate pieces of text in a box, because "Order 8" and "Aug 2" can touch. */
   function pieces(el) {
     const out = [];
@@ -167,6 +245,11 @@ export async function extractPage(options = {}) {
   const ACTIVITY = /\b(created|added|modified|updated|date|submitted|completed|closed|received|posted|activity|sent|entered|opened|last)\b/i;
   // "Last viewed" is what the signed-in person looked at, not what the company does.
   const NOT_ACTIVITY = /\b(last (viewed|opened|visited)|recently viewed|due|expir\w*|renew\w*|start|end|next|birth\w*|target|scheduled|close date|deadline|valid)\b/i;
+  // Words that head the day a piece of work was done in some apps, and an amount,
+  // hours, or a yes in others. They count only when every row holds a date.
+  const PERHAPS = /\b(issued|ordered|placed|paid|invoiced|billed|shipped|delivered|dispatched)\b/i;
+  // A birthday is no date of the list, and "last viewed" is one person's own history.
+  const NOT_OF_LIST = /\b(birth\w*|born|dob|viewed|visited)\b/i;
   // Whose name or what comment, not when. "Last viewed by me" is one person's own history.
   const NOT_WHEN = /\b(by|name|note|notes|comment|reason|message|status|method|type|number|no|id)\b/i;
   const USED = /\b(last (used|run|ran|sent|login|log in|logged in|signed in|sign[- ]?in|active|activity|seen|executed|enrolled|submitted))\b/i;
@@ -205,10 +288,18 @@ export async function extractPage(options = {}) {
       const texts = rows.map((row) => textOf(cellsOf(row)[i])).filter(Boolean);
       return texts.length > 0 && texts.filter((t) => /^[^\p{L}\d]*((USD|EUR|GBP|CAD|AUD|NZD|JPY|CNY|INR|CHF|MXN|BRL|SEK|NOK|DKK|PLN|ZAR|SGD|HKD|US|CA|AU|R|C|A|kr)\W*)?\d[\d,. ]*[^\p{L}\d]*(k|m|hrs?|h|kg|lbs?|pcs|ea|USD|EUR|GBP|CAD|AUD|kr)?$/iu.test(t) && readDate(t, false) === null && readDate(t, true) === null && !SHORT_AGO.test(t)).length >= texts.length / 2;
     });
+    // Dates in columns whose heading does not say what they are the dates of.
+    const others = [];
+    const datesOnly = (i) => {
+      const found = rows.map((row) => textOf(cellsOf(row)[i])).filter(isDate);
+      return found.length * 2 >= rows.length ? found.flatMap(datesIn) : [];
+    };
     headers.forEach((header, i) => {
       const lastUsed = USED.test(header) && !NOT_WHEN.test(header);
       const tally = TALLY.test(header.replace(/[^\w# ]/g, "").trim());
-      const activity = lastUsed || (ACTIVITY.test(header) && !NOT_ACTIVITY.test(header) && !NOT_WHEN.test(header));
+      const when = !NOT_ACTIVITY.test(header) && !NOT_WHEN.test(header);
+      const activity = lastUsed || (ACTIVITY.test(header) && when) || (PERHAPS.test(header) && when && rows.every((row) => isDate(textOf(cellsOf(row)[i]))));
+      if (!activity && !NOT_OF_LIST.test(header)) others.push(...datesOnly(i));
       if (!activity && !tally) return;
       const texts = rows.map((row) => textOf(cellsOf(row)[i])).map((t) => (SHORT_AGO.test(t) ? `${t} ago` : t));
       if (tally) {
@@ -241,7 +332,7 @@ export async function extractPage(options = {}) {
         newestFirst: falling && (sort === "descending" || (days.length >= 3 && dates.length === rows.length)),
       });
     });
-    return { headers: headers.slice(0, 20), rows: rows.length, samples, freshest, live, columns, total: readTotal(table, rows.length, sums), more: more.next || more.pages > 1 };
+    return { headers: headers.slice(0, 20), rows: rows.length, samples, freshest, otherDate: others.length ? isoDay(Math.max(...others)) : null, live, columns, total: readTotal(table, rows.length, sums), more: more.next || more.pages > 1 };
   }
 
   // ---- "1–25 of 1,204", "116 contacts", "Total: 57"
@@ -621,7 +712,7 @@ export function mergeFrames(frames, belongs = () => true) {
     ever: pages.some((p) => p.ever), failed: pages.some((p) => p.failed), slowed: pages.some((p) => p.slowed), background: flat("background"),
     filtered: pages.map((p) => p.filtered).find(Boolean) || null,
     links: flat("links"), unopened: flat("unopened"), partGroups: flat("partGroups"), blocks: flat("blocks"), controls: flat("controls"), lock: pages.map((p) => p.lock).find(Boolean) || null, actions: flat("actions"), tables: flat("tables"), seats: flat("seats"),
-    rowLinks: pages.reduce((n, p) => n + p.rowLinks, 0),
+    rowLinks: pages.reduce((n, p) => n + p.rowLinks, 0), recentLinks: pages.reduce((n, p) => n + p.recentLinks, 0),
     fields: pages.reduce((n, p) => n + p.fields, 0),
   };
 }

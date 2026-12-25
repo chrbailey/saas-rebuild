@@ -92,3 +92,9 @@ test("a link that sounded like an action is named, so a real feature is not lost
   const html = renderReport({ audit, scan: { ...scan, skipped: { "changes-data": [{ label: "Refund requests", path: "/refund-requests" }, { label: "Email …", path: "/x" }] } } });
   assert.match(html, /did not: Refund requests\. If one is a normal screen/);
 });
+
+test("the report says how many links to recent things were left alone", () => {
+  const html = (recentLinks) => { const scan = scanOf([page("Invoices", "/invoices")], { recentLinks }); return renderReport({ audit: buildAudit({ scan }), scan }); };
+  assert.match(html(3), /3 links under a menu heading such as “Recent” or “Favorites” were not opened/);
+  assert.doesNotMatch(html(undefined), /menu heading such as/);
+});
