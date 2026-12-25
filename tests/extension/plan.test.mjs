@@ -88,6 +88,14 @@ test("page text cannot become markup in the report or the saved copy", () => {
   assert.doesNotMatch(saved, /<select|<script/);
 });
 
+test("the report names the forms it left closed, and each settings screen once", () => {
+  const forms = [{ label: "Create purchase order", path: "/flp#/purchase-order-create" }, { label: "New …", path: "/x/new" }];
+  const read = scanOf([page("Home", "/flp#/shell-home"), page("Home", "/flp#/launchpad-open-flp-page"), page("Invoices", "/invoices")], { skipped: { "opens-a-form": forms } });
+  const html = renderReport({ audit: buildAudit({ scan: read }), scan: read });
+  assert.match(html, /open a form for adding or importing[^<]*: Create purchase order\./);
+  assert.match(html, /Settings screens found<\/h2><p>Home<\/p>/);
+});
+
 test("a link that sounded like an action is named, so a real feature is not lost", () => {
   const html = renderReport({ audit, scan: { ...scan, skipped: { "changes-data": [{ label: "Refund requests", path: "/refund-requests" }, { label: "Email …", path: "/x" }] } } });
   assert.match(html, /did not: Refund requests\. If one is a normal screen/);

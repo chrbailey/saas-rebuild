@@ -3,7 +3,8 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { addEvent, makeSetup, makeUsageFile, mergeUsage, readSetup, readUsageFile, startLog, turn } from "../../extension/lib/recording.js";
-import { screenKey } from "../../extension/lib/routes.js";
+import { learnParams, screenKey } from "../../extension/lib/routes.js";
+import { safePath } from "../../extension/lib/words.js";
 import { buildAudit } from "../../extension/lib/evidence.js";
 import { page, scanOf } from "./helpers.mjs";
 
@@ -144,44 +145,121 @@ test("a setup file and a count hold no name from an address", () => {
   assert.equal(readUsageFile(JSON.stringify(makeUsageFile(log, NOW)), odd).screens[Object.keys(odd.pages)[0]].opens, 1);
 });
 
-test("a tab left open for days counts once on each day it is used", async () => {
+/** The page script in a made-up page: what it sends, and a clock, a state, and an address to change. */
+function recorder(address = "https://app.example.com/dashboards", label = "") {
   const sent = [];
   const listeners = {};
-  let now = Date.parse("2026-12-01T10:00:00");
-  let state = "on";
-  let hear;
+  const page = { now: Date.parse("2026-12-01T10:00:00"), state: "on", sent, hear: null, location: { href: address } };
   const part = () => ({ attachShadow: part, append() {}, addEventListener() {}, remove() {}, isConnected: true });
-  class Element { matches(what) { return what.startsWith("button"); } getAttribute() { return ""; } innerText = "Save"; }
+  class Element { matches(what) { return what.startsWith("button"); } getAttribute(name) { return name === "aria-label" ? label : ""; } innerText = "Save"; }
   const window = {};
   window.top = window;
   const listen = (type, run) => { (listeners[type] ||= []).push(run); };
   vm.runInNewContext(readFileSync(new URL("../../extension/content/recorder.js", import.meta.url), "utf8"), {
-    window, Element, location: { href: "https://app.example.com/dashboards" }, setTimeout,
+    window, Element, location: page.location, setTimeout,
     document: { visibilityState: "visible", readyState: "complete", addEventListener: listen, createElement: part }, addEventListener: listen, CSSStyleSheet: class { replaceSync() {} },
-    Date: class extends Date { constructor() { super(now); } },
-    chrome: { runtime: { sendMessage: async (message) => { sent.push(message.kind || message.type); return state; }, onMessage: { addListener(run) { hear = run; } } }, storage: { onChanged: { addListener() {} } } },
+    Date: class extends Date { constructor() { super(page.now); } },
+    chrome: { runtime: { sendMessage: async (message) => { sent.push(message.label && label ? message.label : message.kind || message.type); return page.state; }, onMessage: { addListener(run) { page.hear = run; } } }, storage: { onChanged: { addListener() {} } } },
   });
-  const settle = () => new Promise((resolve) => setImmediate(resolve));
-  const seen = (type) => { sent.length = 0; for (const run of listeners[type]) run({ isTrusted: true, composedPath: () => [new Element()] }); return [...sent]; };
+  page.settle = () => new Promise((resolve) => setImmediate(resolve));
+  page.seen = (type) => { sent.length = 0; for (const run of listeners[type]) run({ isTrusted: true, composedPath: () => [new Element()] }); return [...sent]; };
+  return page;
+}
+
+test("a tab left open for days counts once on each day it is used", async () => {
+  const page = recorder();
+  const { sent, seen, settle } = page;
   seen("visibilitychange");
   await settle();
   assert.deepEqual(seen("visibilitychange"), ["state"], "the same day counts once, and the badge is brought up to date");
-  now += 864e5;
+  page.now += 864e5;
   assert.deepEqual(seen("visibilitychange"), ["open"]);
-  now += 864e5;
+  page.now += 864e5;
   assert.deepEqual(seen("click"), ["open", "press"], "a tab that stayed in view all night");
   assert.deepEqual(seen("click"), ["press"]);
   await settle();
-  now += 864e5;
-  state = "paused";
+  page.now += 864e5;
+  page.state = "paused";
   seen("visibilitychange");
   await settle();
-  state = "on";
+  page.state = "on";
   sent.length = 0;
-  hear({ type: "counting", state });
+  page.hear({ type: "counting", state: page.state });
   assert.deepEqual(sent, ["open"], "a screen opened during a pause counts when counting goes on");
-  hear({ type: "counting", state });
+  page.hear({ type: "counting", state: page.state });
   assert.deepEqual(sent, ["open"]);
+});
+
+test("on a Fiori launchpad an app counts once, whatever is opened inside it", async () => {
+  const flp = "https://erp.example.com/sap/bc/ui2/flp?sap-client=100";
+  const page = recorder(flp + "#SalesOrder-manage");
+  const go = async (hash) => { page.location.href = flp + hash; const got = page.seen("visibilitychange"); await page.settle(); return got; };
+  await page.settle();
+  assert.deepEqual(await go("#SalesOrder-manage&/?sap-iapp-state=TAS1"), ["state"], "the app writes its state into the address");
+  assert.deepEqual(await go("#SalesOrder-manage&/Header('4500000001')"), ["state"]);
+  assert.deepEqual(await go("#PurchaseOrder-manage"), ["open"]);
+  assert.deepEqual(await go("#PurchaseOrder-manage?Plant=10&Group=2"), ["open"]);
+  for (const inside of ["&/Items", "&/Items('7')?a=1&/b"]) assert.deepEqual(await go("#PurchaseOrder-manage?Plant=10&Group=2" + inside), ["state"], inside);
+  assert.deepEqual(await go("#SalesOrder-manage"), ["open"]);
+  assert.deepEqual(recorder(flp + "#Shell-home", "Manage Sales Orders\nSAP\n640\nNeutral\nopen\nNavigation Tile").seen("click"), ["Manage Sales Orders"], "a tile is pressed by its name");
+});
+
+test("what staff open inside a launchpad app counts for the app", () => {
+  const flp = "/sap/bc/ui2/flp";
+  const params = { [flp]: ["#app", "status"] };
+  const found = { ...scanOf([page("Manage Sales Orders", `${flp}#/sales-order-manage`), page("Manage Purchase Orders", `${flp}#/purchase-order-manage`), page("Unnamed screen", screenKey(`https://app.example.com${flp}#ZBonus4711-run`, { params }))]), params };
+  const log = startLog(readSetup(JSON.stringify(makeSetup({ scan: found, now: NOW })), NOW), { role: "Sales", code: "abcdefgh", now: NOW });
+  for (const hash of ["#SalesOrder-manage", "#SalesOrder-manage&/Header('4500000001')", "#SalesOrder-manage?Status=open&/x", "#ZZanzibar-open?Customer=Zanzibar", "#MaintenanceOrder-find", "#ZBonus4711-run"]) addEvent(log, { kind: "open", url: `https://app.example.com${flp}?sap-client=100${hash}`, at: at("02") });
+  const file = readUsageFile(JSON.stringify(makeUsageFile(log, NOW)), found);
+  assert.equal(file.screens[`${flp}#/sales-order-manage`]?.opens, 3, JSON.stringify(file.screens));
+  assert.doesNotMatch(JSON.stringify([log, file]), /zanzibar|450000|4711/i);
+  const { rows } = buildAudit({ scan: found, usage: mergeUsage([file]) });
+  assert.match(rows.find((r) => r.name === "Manage Sales Orders").because, /^Used by 1 of 1 people/);
+  assert.match(rows.find((r) => r.name === "Manage Purchase Orders").because, /Not opened by the 1 person counted/);
+  assert.ok(rows.some((r) => r.name === "Maintenance Order Find") && rows.filter((r) => r.name === "Unnamed screen" && r.recorded?.opens === 1).length === 2, rows.map((r) => r.name).join());
+});
+
+test("staff use counts for a tile only when they opened that tile's own app and filter", () => {
+  const flp = "/sap/bc/ui2/flp";
+  const params = { [flp]: ["#app", "plant", "status", "sap-ui2-tcode"] };
+  const key = (hash) => screenKey(`https://app.example.com${flp}${hash}`, { params });
+  const tile = (name, hash, extra) => page(name, key(hash), extra);
+  const form = { label: "Create purchase order", path: safePath(key("#Shell-startGUI?sap-ui2-tcode=ME21N")), group: "Purchasing" };
+  const found = { ...scanOf([
+    tile("Manage Suppliers", "#Supplier-manage?Plant=1000"), tile("Display Sales Order", "#Shell-startGUI?sap-ui2-tcode=VA03"),
+    // This one did not load in the scan, but it is a tile all the same.
+    tile("Manage Purchase Orders", "#PurchaseOrder-manage", { status: "failed" }), tile("Late Purchase Orders", "#PurchaseOrder-manage?Status=late"),
+  ]), params, skipped: { "opens-a-form": [form] } };
+  const log = startLog(readSetup(JSON.stringify(makeSetup({ scan: found, now: NOW })), NOW), { role: "Sales", code: "abcd1234", now: NOW });
+  for (const hash of ["#Supplier-manage", "#Supplier-manage?Plant=2000", "#Supplier-manage?Plant=1000&/x", "#Shell-startGUI?sap-ui2-tcode=VA01", "#PurchaseOrder-manage", "#ZLeave-show"]) addEvent(log, { kind: "open", url: `https://app.example.com${flp}${hash}`, at: new Date(NOW) });
+  const { rows } = buildAudit({ scan: found, usage: mergeUsage([readUsageFile(JSON.stringify(makeUsageFile(log, NOW)), found)]) });
+  const opens = (name) => rows.find((r) => r.name === name)?.recorded?.opens || 0;
+  assert.deepEqual(["Manage Suppliers", "Display Sales Order", "Manage Purchase Orders", "Late Purchase Orders"].map(opens), [1, 0, 1, 0], JSON.stringify(rows.map((r) => [r.name, r.key, r.recorded?.opens])));
+  assert.equal(opens("Create purchase order"), 0, "another app that has no listed name is not this form");
+});
+
+test("one tile is enough to tell what it opens from everything else that its app can open", () => {
+  const flp = "https://app.example.com/sap/bc/ui2/flp";
+  const gui = "https://app.example.com/sap/bc/gui/sap/its/webgui";
+  const report = (name) => `${flp}#Shell-startGUI?sap-ui2-tcode=*SA38%20RS38M-PROGRAMM=${name}${"%20S_BUKRS-LOW=1000%20S_WERKS-LOW=2000%20S_GJAHR-LOW=2026".repeat(2)}`;
+  for (const [own, other] of [
+    [`${flp}#Shell-startGUI?sap-ui2-tcode=VA05`, `${flp}#Shell-startGUI?sap-ui2-tcode=ME23N`],
+    [`${flp}#Shell-startWDA?sap-ui2-wd-appl=S_EPM&sap-ui2-wd-conf-id=ORDERS`, `${flp}#Shell-startWDA?sap-ui2-wd-appl=S_EPM&sap-ui2-wd-conf-id=STOCK`],
+    [`${flp}#KPI-analyze?EvaluationId=.E.1`, `${flp}#KPI-analyze?EvaluationId=.E.2`],
+    [report("ZORDERS"), report("ZSTOCK")], [report("ZORDERS"), `${flp}#Shell-startGUI?sap-ui2-tcode=ME23N`],
+    [`${gui}?~transaction=VA05`, `${gui}?~transaction=ME23N`],
+  ]) {
+    const app = own.startsWith(flp);
+    const params = learnParams([{ href: own, text: "Display Sales Orders", area: "nav", tile: true, app, route: app }], new Set());
+    const found = { ...scanOf([page("Display Sales Orders", screenKey(own, { params }))]), params };
+    const opens = (url) => {
+      const log = startLog(readSetup(JSON.stringify(makeSetup({ scan: found, now: NOW })), NOW), { role: "Sales", code: "abcd1234", now: NOW });
+      addEvent(log, { kind: "open", url, at: new Date(NOW) });
+      const { rows } = buildAudit({ scan: found, usage: mergeUsage([readUsageFile(JSON.stringify(makeUsageFile(log, NOW)), found)]) });
+      return rows.find((r) => r.name === "Display Sales Orders").recorded?.opens || 0;
+    };
+    assert.deepEqual([opens(own), opens(other)], [1, 0], `${own}\n${other}`);
+  }
 });
 
 test("records opened by staff count for their list, also where its address is kept as a code", () => {

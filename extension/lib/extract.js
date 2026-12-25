@@ -40,8 +40,10 @@ export async function extractPage(options = {}) {
   // ---- wait until the page stops changing and says it is no longer loading
   const size = () => (document.body ? document.body.getElementsByTagName("*").length + ":" + document.body.textContent.length : "0");
   const BUSY = "[aria-busy=true],[role=progressbar]:not([aria-valuenow]),[class*=skeleton i],[class*=shimmer i],[class*=spinner i],.loading,.loader";
+  // A page of SAP's controls that has drawn none of them yet.
+  const undrawn = () => Boolean(document.getElementById("sap-ui-bootstrap")) && !document.querySelector("[data-sap-ui]");
   const blankRow = (row) => !row.textContent.trim() && !row.querySelector("input,select,textarea");
-  const loading = () => all(BUSY).some(visible)
+  const loading = () => all(BUSY).some(visible) || undrawn()
     || all("tbody").some((body) => body.rows.length > 0 && [...body.rows].every(blankRow) && visible(body))
     || /(^|\n)\s*(loading|please wait)( (your|the) [^\n]{1,30})?\s*(\.{2,}|…)?\s*(\n|$)/i.test(document.body?.innerText || "");
   let last = "";
@@ -55,6 +57,15 @@ export async function extractPage(options = {}) {
     still = unchanged && !loading() ? still + 100 : 0;
     last = current;
   }
+
+  // An SAP Fiori launchpad: "#PurchaseOrder-manage" names an app, and every app has the same
+  // address before it. The home page shows a tile for each app that this sign-in may open.
+  const INTENT = /^#[A-Za-z_]\w*-[A-Za-z_][\w-]*(~[^?&]*)?([?&].*)?$/;
+  const TILE = ".sapMGT";
+  const drawnBySap = Boolean(document.querySelector(".sapUiBody,[data-sap-ui-area]"));
+  const launchpad = drawnBySap && (INTENT.test(location.hash) || all(`a[href]${TILE}`).some((a) => INTENT.test(a.hash)));
+  // A tile's label also holds its subtitle, its number, and the words "Navigation Tile".
+  const tileName = (tile) => clean(tile.querySelector(".sapMGTHdrTxt")?.innerText || (tile.getAttribute("aria-label") || "").trim().split("\n")[0] || label(tile));
 
   const NAV = "nav,header,aside,[role=navigation],[role=menubar],[role=menu],[role=banner],[role=tablist]";
   const ROW = "tbody tr,[role=row],[role=listitem] article,[role=gridcell]";
@@ -153,9 +164,14 @@ export async function extractPage(options = {}) {
   const unopened = [];
   const partGroups = [];
   for (const a of all("a[href],area[href]")) {
-    if (closest(a, ROW)) { rowLinks += 1; continue; }
-    const nav = Boolean(closest(a, NAV));
-    const heading = nav ? place(a) : "";
+    const tile = launchpad && closest(a, TILE);
+    if (!tile && closest(a, ROW)) { rowLinks += 1; continue; }
+    const nav = Boolean(tile || closest(a, NAV));
+    // "#Supplier-display?Supplier=100" on a page opens one record. On a tile it opens an app.
+    if (launchpad && !nav && INTENT.test(a.hash) && /[?]|&\/./.test(a.hash)) { rowLinks += 1; continue; }
+    let heading = nav ? place(a) : "";
+    // A tile among the favorites is an app all the same.
+    if (tile && RECENTS.test(heading)) heading = "";
     // What a person opened lately is no part of the app.
     if (RECENTS.test(nav ? heading : group(a))) { recentLinks += 1; continue; }
     if (/^\s*(#!?|javascript:.*)?\s*$/i.test(a.getAttribute("href"))) {
@@ -165,14 +181,21 @@ export async function extractPage(options = {}) {
       continue;
     }
     // "#invoices" is a screen of its own in some apps, and a place on this page in others.
-    const anchor = a.hash && !/^#!?\//.test(a.hash) && a.hash.length > 1 ? decodeURIComponent(a.hash.slice(1)) : "";
+    let anchor = a.hash && !/^#!?\//.test(a.hash) ? a.hash.slice(1) : "";
+    try { anchor = decodeURIComponent(anchor); } catch { /* "100%" is no code, so it stays as it is */ }
     const route = Boolean(anchor) && !document.getElementById(anchor) && !document.getElementsByName(anchor).length;
-    links.push({ href: a.href, text: label(a), area: nav ? "nav" : "main", group: heading, ...(route ? { route } : {}) });
+    links.push({ href: a.href, text: tile ? tileName(tile) : label(a), area: nav ? "nav" : "main", group: heading, ...(route ? { route } : {}), ...(tile ? { tile: true } : {}), ...(launchpad && route && INTENT.test(a.hash) && a.href.split(/[?#]/)[0] === location.href.split(/[?#]/)[0] ? { app: true } : {}) });
     if (links.length >= 4000) break;
   }
 
+  if (launchpad) for (const tile of all(TILE)) if (!closest(tile, "a[href]") && !tile.querySelector("a[href]")) { unopened.push(tileName(tile)); partGroups.push(place(tile)); }
+
+  // The tab of the launchpad whose tiles are on the screen. In any other place a tab says nothing about tabs elsewhere.
+  const shown = [];
+  const tiles = launchpad && /^#?$|^#(Shell-home|Launchpad-openFLPPage)\b/i.test(location.hash);
   for (const el of all("button,[role=button],[role=menuitem],[role=tab],summary,[aria-haspopup],[aria-expanded]")) {
-    if (el.matches("a[href]") || !closest(el, NAV) || closest(el, ROW)) continue;
+    if (el.matches("a[href]") || !closest(el, NAV) || closest(el, ROW) || (drawnBySap && !visible(el))) continue;
+    if (tiles && el.matches("[role=tab][aria-selected=true]")) { shown.push(label(el)); continue; }
     const panel = el.getAttribute("aria-controls") && document.getElementById(el.getAttribute("aria-controls"));
     const next = panel || (el.localName === "summary" ? el.parentElement : el.nextElementSibling);
     if (next?.querySelector?.("a[href]") || el.getAttribute("aria-expanded") === "true") continue;
@@ -264,17 +287,22 @@ export async function extractPage(options = {}) {
     // Older apps put the headings in the first row of the body.
     const first = native && !table.tHead ? table.tBodies[0]?.rows[0] : null;
     const top = native ? table.tHead?.rows[table.tHead.rows.length - 1] || (first && [...first.cells].every((cell) => cell.localName === "th") ? first : null) : null;
-    const heads = native ? [...(top?.cells || [])] : [...table.querySelectorAll("[role=columnheader]")];
+    let heads = native ? [...(top?.cells || [])] : [...table.querySelectorAll("[role=columnheader]")];
     let rows = native
       ? [...table.tBodies].flatMap((body) => [...body.rows]).filter((row) => row !== top)
       : [...table.querySelectorAll("[role=row]")].filter((row) => !row.querySelector("[role=columnheader]"));
     const cellsOf = (row) => (native ? [...row.cells] : [...row.querySelectorAll("[role=gridcell],[role=cell],[role=rowheader]")]);
+    // SAP hides the heading of a column of checkboxes from readers, and draws its cells outside the rows.
+    // Elsewhere a hidden heading can stand over a column of dates, so the table stays unclear.
+    const seen = native || !closest(table, ".sapUiTable") ? heads : heads.filter((head) => !closest(head, "[aria-hidden=true]", 3));
+    if (seen.length < heads.length && rows.length && rows.every((row) => cellsOf(row).length === seen.length)) heads = seen;
     const headers = heads.map((cell) => label(cell));
     if (headers.length < 2) return null;
     // A month calendar is drawn as a table. Its cells are days, not records.
     if (headers.length >= 5 && headers.filter((h) => /^(sun|mon|tue|wed|thu|fri|sat|[smtwf])([a-z]*)( \d{1,2})?$/i.test(h)).length >= 5) return null;
-    // A single cell spanning the table is the "no records yet" message.
-    rows = rows.filter((row) => cellsOf(row).length >= Math.max(2, headers.length / 2) && !blankRow(row));
+    // A single cell spanning the table is the "no records yet" message. In SAP's list, cells that only draw an edge do not count.
+    const real = (cells) => (table.matches(".sapMListTbl") ? cells.filter((cell) => cell.getAttribute("role") !== "presentation") : cells).length;
+    rows = rows.filter((row) => real(cellsOf(row)) >= Math.max(2, real(heads) / 2) && !blankRow(row));
     const samples = rows.filter((row) => /\(sample\b|\bsample (contact|company|deal|record|data)\b|\bdemo (data|record)\b/i.test(row.textContent)).length;
     const columns = [];
     const textOf = (cell) => (cell ? cell.querySelector("time[datetime]")?.getAttribute("datetime") || clean(cell.innerText ?? cell.textContent, 60) : "");
@@ -332,8 +360,10 @@ export async function extractPage(options = {}) {
         newestFirst: falling && (sort === "descending" || (days.length >= 3 && dates.length === rows.length)),
       });
     });
-    return { headers: headers.slice(0, 20), rows: rows.length, samples, freshest, otherDate: others.length ? isoDay(Math.max(...others)) : null, live, columns, total: readTotal(table, rows.length, sums), more: more.next || more.pages > 1 };
+    return { headers: headers.slice(0, 20), rows: rows.length, samples, freshest, otherDate: others.length ? isoDay(Math.max(...others)) : null, live, columns, total: readTotal(table, rows.length, sums), more: more.next || more.pages > 1 || grows(table) };
   }
+  /** SAP's lists end in "More", or load more rows when the reader scrolls down. */
+  const grows = (table) => table.matches(".sapMListTbl") && [...(closest(table, ".sapMList")?.querySelectorAll(".sapMGrowingListTrigger") || [])].some(visible);
 
   // ---- "1–25 of 1,204", "116 contacts", "Total: 57"
   /** "1,204" is 1204, "12.5K" is about 12500, and "4.5" is no count at all. */
@@ -353,8 +383,30 @@ export async function extractPage(options = {}) {
   const more = all("button,[role=button],a,[role=link]").filter((el) => !closest(el, ROW) && !el.disabled && !closest(el, "[aria-disabled=true],.disabled", 3) && visible(el)).map(label)
     .reduce((found, text) => ({ next: found.next || /^[^a-z]*((go to )?(the )?next( page)?|(load|show|view|see) more|older)[^a-z]*$/i.test(text) || /^[›»→>]+$/.test(text), pages: found.pages + /^\d{1,4}$/.test(text) }), { next: false, pages: 0 });
   const NOT_TOTAL = /per page|selected|filter|ago|minute|hour|day|week|month|year|step|version|%|seats?|licen[sc]es?|unread|notification/i;
+  const SAP_LIST = ".sapMListTbl";
   const NUMBER = "\\d[\\d,.]*(?:\\s?[km]\\b)?";
+  /**
+   * SAP's lists: "Sales Orders (640)" above the rows, "[ 20 / 640 ]" below them. A number in
+   * brackets can also be a key, "Zanzibar Holdings (17300001)", or a year, "Budget (2026)". So
+   * only the title of the list itself counts, only when the list says that it goes on, and a
+   * long number only when it is written as a count: "1,204".
+   */
+  function sapTotal(table, rows) {
+    const list = closest(table, ".sapMList,.sapUiTable");
+    if (!list || !rows) return null;
+    const said = (selector, pattern) => [...list.querySelectorAll(selector)].map((el) => clean(el.textContent).match(pattern)?.[1]).find((text) => text && count(text)?.value >= rows);
+    const exact = (text) => ({ value: count(text).value, atLeast: false, about: false });
+    const below = said(".sapMGrowingListDescription", /\/ ?(\d[\d.,\s]*?) ?\]$/);
+    if (below) return exact(below);
+    const above = said("[role=toolbar] .sapMTitle,.sapMTB .sapMTitle", /\((\d[\d.,\s]*)\)$/);
+    if (!above) return null;
+    if (count(above).value === rows || (grows(table) && /^\d{1,3}([.,\s]\d{3})*$/.test(above))) return exact(above);
+    // The other list counts its rows itself.
+    return table.matches(SAP_LIST) ? { value: rows, atLeast: true, about: false } : null;
+  }
   function readTotal(table, rows, sums) {
+    const said = sapTotal(table, rows);
+    if (said) return said;
     // A shadow root is a step of its own: the total often sits beside the table inside it.
     for (let box = table, n = 0; box && n < 6; box = box.parentNode || box.host, n += 1) {
       if (n && box.querySelectorAll("table,[role=grid],[role=table],[role=treegrid]").length > 1) break;
@@ -380,7 +432,8 @@ export async function extractPage(options = {}) {
         return { value: total.value, atLeast: Boolean(m[3]), about: total.about };
       }
     }
-    const declared = Number(table.getAttribute("aria-rowcount"));
+    // In this list of SAP's the attribute counts only the rows drawn so far.
+    const declared = table.matches(SAP_LIST) ? 0 : Number(table.getAttribute("aria-rowcount"));
     if (declared > rows) return { value: declared - 1, atLeast: false, about: false };
     return null;
   }
@@ -425,7 +478,7 @@ export async function extractPage(options = {}) {
   }
   // Buttons that do something, or only move around the page.
   const TOOL = /^(\+ ?)?(add|create|new|import|export|upload|download|print|refresh|reload|search|find|sort|group|customi[sz]e|settings|options|more|actions?|bulk|help|learn|watch|read|see how|get started|start|connect|invite|set ?up|explore|take|try|upgrade|buy|see plans|contact|give|feedback|close|dismiss|got it|ok|okay|cancel|skip|not now|share|save|edit|manage|configure|enable|send|email|record|schedule|book|request|generate|sync|scan|copy|browse|use|build|go to|back|next|prev(ious)?|first|last|delete|remove|archive|merge|assign|approve|expand|collapse|toggle|menu|select|choose|pay|run|page \d+$)\b/i;
-  const tool = (text) => !/\p{L}|\p{N}/u.test(text) || (TOOL.test(text) && !narrow(text) && !/\d/.test(text.replace(/^page \d+$/i, "")));
+  const tool = (text) => !/\p{L}|\p{N}/u.test(text) || (drawnBySap && /^(un)?pin( header)?$/i.test(text)) || (TOOL.test(text) && !narrow(text) && !/\d/.test(text.replace(/^page \d+$/i, "")));
 
   const hard = [];   // reasons the list is certainly narrowed
   const loose = [];  // controls nobody can explain
@@ -568,7 +621,7 @@ export async function extractPage(options = {}) {
   const PLACE = /\b(locations?|sites?|branch(es)?|stores?|region|subsidiary|entity|fiscal (year|period))\b/i;
   const PICKED = /^(location|site|branch|store|region|subsidiary|entity|fiscal (year|period))\s*:\s*/i;
   for (const el of all(`${CONTROL},a[href],${chosen},.active,.selected,.is-active`)) {
-    if (closest(el, ROW) || closest(el, "thead,[role=columnheader]") || !visible(el)) continue;
+    if (closest(el, ROW) || closest(el, "thead,[role=columnheader],.sapMGrowingList") || !visible(el)) continue;
     const text = label(el);
     const outside = inMenu(el);
     if (el.matches("a[href],button,[role=button],[role=tab]") && !outside && filled(text)) holds = true;
@@ -611,6 +664,7 @@ export async function extractPage(options = {}) {
     if (PLACE.test(purpose(el)) && !whole(el.localName === "select" ? el.selectedOptions[0]?.textContent : el.value || el.innerText)) hard.push("a picker limits it to one part of the company");
   }
   // Some screens show nothing until the reader has searched.
+  if (!rowsShown && /\b(press|choose|click|select|tap) ["“”'‘’]?go(?=["“”'‘’.,;:)]|\s*$)/im.test(mainText)) hard.push("the page shows nothing until someone chooses Go");
   const presses = (pattern) => all("button,[role=button],input[type=submit]").some((el) => visible(el) && !inMenu(el) && pattern.test(label(el)));
   const go = presses(/^(search|find|go|apply|run( report)?|show|display|view|submit|retrieve|get)( \w+)?$/i);
   const asks = (el) => clean(`${purpose(el)} ${el.placeholder || ""}`);
@@ -635,6 +689,8 @@ export async function extractPage(options = {}) {
   if (/\bviewed\b.{0,40}\brecently\b|\brecently viewed\b/i.test(mainText) && !rowsShown) hard.push("it shows only what you viewed recently");
 
   if (said.has("part")) hard.push("the page speaks of part of the list");
+  // So a short, old, or empty list there proves nothing about the company.
+  if (launchpad || location.pathname.startsWith("/sap/")) hard.push("SAP can leave out rows that your sign-in may not see, without saying so");
   const filtered = hard[0] || null;
   const empty = !rowsShown && !holds && said.has("whole") && !said.has("part");
   const content = holds;
@@ -676,7 +732,7 @@ export async function extractPage(options = {}) {
   }
 
   const actions = all("button,[role=button],input[type=submit],a[class*=btn],a[class*=button]", document)
-    .filter((el) => !closest(el, NAV) && !closest(el, ROW) && visible(el)).map(label).filter(Boolean);
+    .filter((el) => !closest(el, NAV) && !closest(el, ROW) && !closest(el, TILE) && !closest(el, ".sapMGrowingList") && visible(el)).map(label).filter((text) => text && !(drawnBySap && /^((un)?pin|expand|collapse)( header)?$/i.test(text)));
 
   return {
     url: location.href, at: new Date(now).toISOString(),
@@ -687,7 +743,7 @@ export async function extractPage(options = {}) {
     title: heading ? label(heading) : "",
     login: Boolean(login), denied, locked, captcha,
     links, rowLinks, recentLinks,
-    unopened: [...new Set(unopened)].filter(Boolean).slice(0, 40), partGroups: [...new Set(partGroups)].filter(Boolean),
+    launchpad, shown: shown.filter(Boolean), unopened: [...new Set(unopened)].filter(Boolean).slice(0, 200), partGroups: [...new Set(partGroups)].filter(Boolean),
     actions: [...new Set(actions)].slice(0, 30),
     fields: all("input:not([type=hidden]):not([type=checkbox]):not([type=radio]),select,textarea").filter((el) => closest(el, "form,main,[role=main]") && !closest(el, NAV) && visible(el)).length,
     switches: all("input[type=checkbox],[role=switch]").filter((el) => !closest(el, ROW) && visible(el)).length,
@@ -725,7 +781,8 @@ export async function readCarefully(read, { waitMs = 3000, emptyMs = 6500 } = {}
   const first = await read();
   if (!first || first.login) return first;
   const bare = first.empty || first.tables.some((t) => !t.rows);
-  if (!bare && first.settled && first.links.length) return first;
+  // An app on a launchpad has no menu of its own, so its rows say that it is there.
+  if (!bare && first.settled && (first.links.length || (first.launchpad && first.tables.length))) return first;
   await new Promise((resolve) => setTimeout(resolve, bare ? emptyMs : waitMs));
   return (await read()) || first;
 }

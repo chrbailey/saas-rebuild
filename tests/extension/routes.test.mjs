@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { accountIds, asksForPart, inScope, isRecordRoute, isSignIn, learnParams, linkRisk, otherWorkspace, productOf, routeKey, scopeFor, screenKey } from "../../extension/lib/routes.js";
+import { accountIds, asksForPart, inScope, isRecordRoute, isSignIn, learnParams, linkRisk, otherWorkspace, productOf, restOf, routeKey, scopeFor, screenKey } from "../../extension/lib/routes.js";
 import { maskKey, safePath } from "../../extension/lib/words.js";
 
 test("a page keeps one address key however it is reached", () => {
@@ -190,4 +190,119 @@ test("an address that asks for part of a list is recognised", () => {
   for (const path of ["/quotes?sort=created&page=1&lang=en", "/deals?view=board", "/deals?status=all", "/x?portalId=77&whence=", "/leads"]) assert.equal(part(path), false, path);
   assert.equal(part("/list.nl?transaction_type=custinvc", { "/list.nl": ["transaction_type"] }), false, "this parameter names the screen");
   assert.equal(part("/deals?stage=won", { "/deals": ["stage"] }), true, "one stage is part of a list, also when the menu has an entry for it");
+});
+
+const FLP = "https://erp.example.com/sap/bc/ui2/flp?sap-client=100&sap-language=EN";
+const tiles = (...items) => items.map(([hash, text]) => ({ href: FLP + hash, text, area: "nav", route: true, app: true }));
+
+test("on a Fiori launchpad each app is one screen, whatever is open in it", () => {
+  const params = learnParams(tiles(["#PurchaseOrder-manage", "Manage Purchase Orders"]), new Set());
+  assert.deepEqual(params, { "/sap/bc/ui2/flp": ["#app"] }, "one tile is enough");
+  const at = (hash) => screenKey(FLP + hash, { params });
+  assert.equal(at("#PurchaseOrder-manage"), "/sap/bc/ui2/flp#/purchase-order-manage");
+  for (const own of ["#Z4500000017-show", "#CompanySpecificProcurementApproval-displayAllOpenItemsForManager"]) assert.equal(isRecordRoute(at(own)), false, "a long name, or one with a number in it, is no record: " + own);
+  for (const same of ["#PurchaseOrder-manage&/Header('4500000001')", "#PurchaseOrder-manage&/?sap-iapp-state=TAS12", "#PurchaseOrder-manage?sap-ui-tech-hint=GUI", "#PurchaseOrder-manage?PurchaseOrder=4500000001&/Items", "#PurchaseOrder-manage~abc?x=1"]) assert.equal(at(same), at("#PurchaseOrder-manage"), same);
+  assert.notEqual(at("#PurchaseOrder-create"), at("#PurchaseOrder-manage"));
+  assert.equal(at("#GLAccount-displayBalances"), "/sap/bc/ui2/flp#/gl-account-display-balances");
+  assert.doesNotMatch(at("#ZZanzibar-manage"), /zanzibar/i);
+  assert.equal(isRecordRoute(at("#PurchaseOrder-manage?PurchaseOrderId=4500000001")), false);
+});
+
+test("two tiles that open one app in two ways are two screens", () => {
+  const params = learnParams(tiles(["#KPI-analyze?EvaluationId=.E.1", "Late deliveries"], ["#KPI-analyze?EvaluationId=.E.2", "Overdue orders"], ["#PurchaseOrder-manage", "Manage Purchase Orders"]), new Set());
+  const at = (hash) => screenKey(FLP + hash, { params });
+  assert.notEqual(at("#KPI-analyze?EvaluationId=.E.1"), at("#KPI-analyze?EvaluationId=.E.2"));
+});
+
+test("SAP's own parameters ask for no part of a list", () => {
+  const params = { "/sap/bc/ui2/flp": ["#app"] };
+  assert.equal(asksForPart(FLP + "#PurchaseOrder-manage&/?sap-iapp-state=TAS12", { params }), false);
+  assert.equal(asksForPart(FLP + "&sap-ui-theme=sap_horizon#PurchaseOrder-manage", { params }), false);
+  assert.equal(asksForPart(FLP + "#PurchaseOrder-manage?Status=open", { params }), true);
+});
+
+test("each tile of one app with another transaction or filter is a screen of its own", () => {
+  const params = learnParams(tiles(["#Shell-startGUI?sap-ui2-tcode=VA03", "Display Sales Order"], ["#Shell-startGUI?sap-ui2-tcode=ME23N", "Display Purchase Order"], ["#PurchaseOrder-manage", "Manage Purchase Orders"], ["#PurchaseOrder-manage?Status=late", "Late Purchase Orders"]), new Set());
+  const at = (hash) => screenKey(FLP + hash, { params });
+  const keys = ["#Shell-startGUI?sap-ui2-tcode=VA03", "#Shell-startGUI?sap-ui2-tcode=ME23N", "#PurchaseOrder-manage", "#PurchaseOrder-manage?Status=late"].map(at);
+  assert.equal(new Set(keys).size, 4, keys.join("\n"));
+  assert.ok(keys.every((key) => !isRecordRoute(key)));
+  assert.equal(at("#PurchaseOrder-manage?Status=late&/?sap-iapp-state=TAS1"), keys[3]);
+});
+
+test("many records opened from a list in a launchpad's app are one screen", () => {
+  const params = learnParams([...tiles(["#Order-manage", "Manage Orders"], ["#Shell-startGUI?sap-ui2-tcode=VA05", "Display Sales Orders"]), ...[1, 2].map((n) => ({ href: `${FLP}#Order-display?Order=450000000${n}`, text: `450000000${n}`, area: "main", app: true, route: true }))], new Set());
+  assert.equal(screenKey(FLP + "#Order-display?Order=4500000001", { params }), screenKey(FLP + "#Order-display?Order=4500000002", { params }));
+  const va03 = ["VA03", "*VA03%20VBAK-VBELN=4500000001", "*VA03 VBAK-VBELN=4500000002;"];
+  assert.equal(new Set(va03.map((code) => screenKey(`${FLP}#Shell-startGUI?sap-ui2-tcode=${code}`, { params }))).size, 1, "the order it starts with is no other transaction");
+  assert.equal(new Set(va03.map((code) => screenKey(`https://erp.example.com/sap/bc/gui/sap/its/webgui?~transaction=${code}`))).size, 1);
+});
+
+test("a launchpad address keeps no key or token, whatever a setup file asks for", () => {
+  const params = { "/sap/bc/ui2/flp": ["#app", "token", "sap-access"] };
+  assert.equal(screenKey(FLP + "#Order-manage?token=quillfeather&sap-access=quillfeather", { params }), "/sap/bc/ui2/flp#/order-manage");
+});
+
+test("the transaction in an address names a screen, and does not ask for part of a list", () => {
+  assert.equal(asksForPart("https://erp.example.com/sap/bc/gui/sap/its/webgui?~transaction=VA05"), false);
+});
+
+test("the home page of a launchpad has one key, with or without its own address", () => {
+  const params = { "/sap/bc/ui2/flp": ["#app"], "/site": ["#app"] };
+  for (const home of ["", "#Shell-home", "#Shell-home?x=1"]) assert.equal(screenKey(FLP + home, { params }), "/sap/bc/ui2/flp", home);
+  // SAP Build Work Zone puts the number of the site in front of every app.
+  const site = "https://acme.launchpad.example.com/site?siteId=bd6f5f9e-1d2c-4b5f-8f5b-0a1b2c3d4e5f";
+  assert.equal(screenKey(site + "#PurchaseOrder-manage", { params }), "/site#/purchase-order-manage");
+  assert.equal(asksForPart(site + "#PurchaseOrder-manage", { params }), false);
+});
+
+test("what a tile starts with is kept as a code, never as a number", () => {
+  const params = learnParams(tiles(["#Supplier-displayFactSheet?SupplierId=100200300", "Zanzibar Holdings"], ["#PurchaseOrder-manage", "Manage Purchase Orders"]), new Set());
+  const kept = [screenKey(FLP + "#Supplier-displayFactSheet?SupplierId=100200300", { params }), restOf(FLP + "#SalesOrder-manage?SalesOrder=4500012345", { params })];
+  assert.doesNotMatch(JSON.stringify(kept), /\d{9}/);
+});
+
+test("an address that only looks like a launchpad's keeps its meaning in any other app", () => {
+  const app = "https://app.example.com/app";
+  const params = { "/app": ["#"] };
+  assert.equal(screenKey(app + "#a1b2c3d4-e5f6-4a3b-9c2d-112233445566", { params }), "/app#/:id", "one record");
+  assert.equal(screenKey(app + "#invoice-detail?id=987651", { params }), "/app");
+  assert.doesNotMatch(JSON.stringify(restOf(app + "#invoice-detail?id=987651", { params })), /987651/);
+  assert.equal(screenKey(app + "#sales-orders", { params }), "/app#/sales-orders");
+});
+
+test("a tile that opens a form or runs something stays closed", () => {
+  const risk = (hash, text = "") => linkRisk({ href: FLP + hash, text, area: "nav", app: true }, "erp.example.com");
+  for (const form of ["#PurchaseOrder-create", "#BillingDocument-createFromList", "#JournalEntry-post", "#Supplier-copy", "#Asset-massCreate", "#BankStatement-upload"]) assert.equal(risk(form), "opens-a-form", form);
+  for (const acts of ["#Document-delete", "#Report-start?DYNP_OKCODE=ONLI", "#Role-massDelete"]) assert.equal(risk(acts), "changes-data", acts);
+  for (const form of ["#SalesOrder-quickCreate", "#SalesOrder-manage?preferredMode=create", "#SalesOrder-manage?mode=create", "#SalesOrder-manage?createMode=true", "#SalesOrder-manage?sap-ui-tech-hint=GUI&/?createMode=true", "#Supplier-manage&/Supplier/create", "#Supplier-manage?x=1&/Suppliers?preferredMode=create"]) assert.equal(risk(form), "opens-a-form", form);
+  assert.equal(risk("#Shell-startGUI?sap-ui2-tcode=ME21N", "Create Purchase Order"), "opens-a-form", "the address does not say what a transaction does");
+  for (const form of ["#GLAccount-post", "#GLAccount-postDocument", "#GLAccount-import", "#WBSElement-add", "#PMOrder-new", "#QMNotification-edit", "#S4Order-post"]) assert.equal(risk(form), "opens-a-form", form);
+  for (const name of ["New Purchase Order", "Add Supplier", "Import Bank Statements", "Quick Create Order", "Mass Upload Orders", "Enter Incoming Invoice"]) assert.equal(risk("#Shell-startGUI?sap-ui2-tcode=ME21N", name), "opens-a-form", name);
+  for (const name of ["New Hires", "Import History", "Add-Ons", "Newest Orders", "Entered Invoices"]) assert.equal(risk("#Shell-startGUI?sap-ui2-tcode=VA05", name), null, name);
+  assert.equal(risk("#Shell-startGUI?sap-ui2-tcode=*VA02%20VBAK-VBELN=1;DYNP_OKCODE=SICH"), "changes-data", "a code that presses a button can stand in a value");
+  // A tile can also lead straight to a classic page.
+  const classic = (href, text) => linkRisk({ href: `https://erp.example.com/sap/bc/gui/sap/its/webgui?${href}`, text, area: "nav", tile: true });
+  assert.equal(classic("~transaction=ME21N", "Create Purchase Order"), "opens-a-form");
+  assert.equal(classic("~transaction=*VA01&~okcode=SICH", "Sales Orders"), "changes-data");
+  assert.equal(classic("~transaction=VA05", "Display Sales Orders"), null);
+  for (const acts of ["#Order-manage?approve=true", "#Order-manage?Action=delete", "#Order-manage&/Order/delete"]) assert.equal(risk(acts), "changes-data", acts);
+  assert.equal(risk("#Shell-logout"), "sign-out");
+  // A tile opens the first screen of an app. The app does nothing until someone presses a button there.
+  for (const list of ["#PurchaseRequisition-process", "#PurchaseOrder-release", "#Payment-approve", "#GLAccount-clear", "#MRPRun-schedule", "#PurchaseOrder-manage", "#Authorization-manage", "#Shell-home", "#Order-manage?Status=new&/Header('1')", "#Material-manageCreated", "#Order-manage&sap-client=100", "#Shell-startGUI?sap-ui2-tcode=VA03"]) assert.equal(risk(list), null, list);
+  for (const name of ["Post-Processing Orders", "Display Created Orders"]) assert.equal(risk("#Order-manage", name), null, name);
+  assert.equal(linkRisk({ href: "https://erp.example.com/settings/start#CostCenter-manage", area: "nav", app: true }), null, "the page before # is open already");
+  // The same words in another app act.
+  assert.equal(linkRisk({ href: "https://app.example.com/x#payment/approve" }), "changes-data");
+});
+
+test("tiles with a number in their names, and classic pages with a transaction each, are told apart", () => {
+  const flp = "https://erp.example.com/sap/bc/ui2/flp";
+  const tile = (href, text) => ({ href: href.startsWith("#") ? flp + href : `https://erp.example.com${href}`, text, area: "nav", tile: true, ...(href.startsWith("#") ? { app: true, route: true } : {}) });
+  const plants = [["#Stock-manage?Plant=1000", "Stock 1000"], ["#Stock-manage?Plant=2000", "Stock 2000"], ["#Stock-manage?Plant=3000", "Stock 3000"], ["#SalesOrder-manage", "Manage Sales Orders"]].map((x) => tile(...x));
+  const keys = (links) => { const params = learnParams(links, new Set()); return links.map((link) => screenKey(link.href, { params })); };
+  assert.equal(new Set(keys(plants)).size, 4, keys(plants).join());
+  assert.doesNotMatch(keys(plants).join(), /1000|2000|3000/);
+  const classic = ["VA05", "ME2N"].map((code, i) => tile(`/sap/bc/gui/sap/its/webgui?~transaction=${code}`, ["Display Sales Orders", "Display Purchase Orders"][i]));
+  assert.equal(new Set(keys(classic)).size, 2, keys(classic).join());
 });

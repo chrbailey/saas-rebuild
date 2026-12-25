@@ -71,9 +71,10 @@ function named(items) {
 
 function limits(audit, scan, usage) {
   const out = [];
+  const some = (names) => `${names.slice(0, 12).join(", ")}${names.length > 12 ? ` and ${names.length - 12} more` : ""}`;
   const reasons = Object.entries(scan.skipped).filter(([reason, items]) => SKIPPED[reason] && items.length).map(([reason, items]) => plural(leftClosed(items).length, ...SKIPPED[reason]));
   if (scan.status !== "done") out.push(`The scan did not finish: ${STATUS[scan.status]?.[0] || scan.status}`);
-  if (scan.unopened.length) out.push(`Some menus open only with a click, so the scan did not open them: ${scan.unopened.slice(0, 12).join(", ")}. Open one yourself, then use “Add the page I'm on”.`);
+  if (scan.unopened.length) out.push(`Some menus open only with a click, so the scan did not open them: ${some(scan.unopened)}. Open one yourself, then use “Add the page I'm on”.`);
   const over = Object.values(scan.over || {});
   if (over.length) out.push(`${plural(over.length, "more link")} ${over.length === 1 ? "was" : "were"} not opened, because ${over.length === 1 ? "its page has" : "their pages have"} too many${named(over)}. If one matters, open it yourself and use “Add the page I'm on”.`);
   const lost = Object.values(scan.lost || {});
@@ -86,10 +87,15 @@ function limits(audit, scan, usage) {
   if (unnamed) out.push(`${plural(unnamed, "screen")} ${unnamed === 1 ? "has" : "have"} no name here, because the menu name could be a person's or a customer's. You can name ${unnamed === 1 ? "it" : "them"} in the side panel. If it shows no names, press “Find the names again”.`);
   if (reasons.length) out.push(`Left closed on purpose: ${reasons.join(", ")}.`);
   // A real feature can have a name like "Refund requests", so the admin gets to see them.
-  const acted = [...new Set((scan.skipped["changes-data"] || []).map((item) => item.label))].filter((label) => label && !label.includes("…"));
-  if (acted.length) out.push(`These links sound as if opening them would change something, so the scan did not: ${acted.slice(0, 12).join(", ")}${acted.length > 12 ? ` and ${acted.length - 12} more` : ""}. If one is a normal screen, open it yourself and use “Add the page I'm on”.`);
-  const away = [...new Set((scan.skipped["leaves-the-app"] || []).map((item) => item.label))].filter((label) => label && label !== NO_NAME && !label.includes("…"));
-  if (away.length) out.push(`These open on another site or workspace, which the scan did not follow: ${away.slice(0, 12).join(", ")}${away.length > 12 ? ` and ${away.length - 12} more` : ""}.`);
+  const labels = (reason) => [...new Set((scan.skipped[reason] || []).map((item) => item.label))].filter((label) => label && label !== NO_NAME && !label.includes("…"));
+  const forms = labels("opens-a-form");
+  if (forms.length) out.push(`These open a form for adding or importing, so the scan left them closed: ${some(forms)}. Counting real use shows whether people open them.`);
+  const acted = labels("changes-data");
+  if (acted.length) out.push(`These links sound as if opening them would change something, so the scan did not: ${some(acted)}. If one is a normal screen, open it yourself and use “Add the page I'm on”.`);
+  const twins = (scan.twins || []).filter((twin) => scan.pages[twin.key]).map((twin) => `“${twin.label}” opens “${scan.pages[twin.key].name}”`);
+  if (twins.length) out.push(`These tiles open an app that is in this report under another name: ${some(twins)}.`);
+  const away = labels("leaves-the-app");
+  if (away.length) out.push(`These open on another site or workspace, which the scan did not follow: ${some(away)}.`);
   if (audit.counts.idle) out.push("“Idle” means that the scan looked at the whole list and saw no recent work. It cannot see why. Ask the people who would use a feature before you drop it.");
   if (audit.people?.undated) out.push(`The user list shows no sign-in date that could be read for ${plural(audit.people.undated, "user")}. That does not mean “never”, so ${audit.people.undated === 1 ? "that sign-in is" : "those sign-ins are"} not listed for review. Check ${audit.people.undated === 1 ? "it" : "them"} in the app.`);
   out.push("Each page is judged by the day it was read, so opening this report later changes nothing in it. Scan again to see what has changed since.");
@@ -123,7 +129,7 @@ export function renderReport({ audit, scan, usage = null, plan = null, offer = n
   ${by("idle").length ? `<section><h2><span class="mark idle">–</span> Idle</h2><p class="sub">The scan saw no use at all, or nothing new for the 13 months before. Ask someone who would know, then answer here.</p>${table(by("idle"), { question: "Would work stop?", interactive })}</section>` : ""}
   ${by("unknown").length ? `<section><h2><span class="mark unknown">?</span> Not yet known</h2><p class="sub">These are not called unused. Counting real use for a few weeks settles most of them.</p>${table(by("unknown"), {})}</section>` : ""}
   ${by("not-in-plan").length ? `<section><h2>Not in your plan</h2><p>${esc(by("not-in-plan").map((r) => r.name).join(", "))}</p></section>` : ""}
-  ${by("settings").length ? `<section><h2>Settings screens found</h2><p>${esc(by("settings").map((r) => r.name).join(", "))}</p>${audit.logs.length ? `<p class="sub">Logs that could show more: ${esc(audit.logs.join(", "))}.</p>` : ""}</section>` : ""}
+  ${by("settings").length ? `<section><h2>Settings screens found</h2><p>${esc([...new Set(by("settings").map((r) => r.name))].join(", "))}</p>${audit.logs.length ? `<p class="sub">Logs that could show more: ${esc(audit.logs.join(", "))}.</p>` : ""}</section>` : ""}
   <section><h2>What this does not show</h2>${list(limits(audit, scan, usage))}</section>
   ${offer?.url?.startsWith("https://") ? `<section class="offer"><p class="sub">${esc(offer.seller)}</p><h2>${esc(offer.name)}, ${esc(offer.price)}</h2><p>${esc(offer.promise)}</p>${offer.guarantee ? `<p class="sub">${esc(offer.guarantee)}</p>` : ""}<p><a class="button main" href="${esc(offer.url)}" target="_blank" rel="noopener">${esc(offer.button || "Book the review")}</a></p><p class="sub">Optional. This page is not sent anywhere unless you share it.</p></section>` : ""}
   <footer>Every result cites what was seen. Fixed rules decide the result, not a model.</footer>`;

@@ -1,6 +1,6 @@
 // Counting real use, with consent: the admin's setup file, what one person's
 // browser keeps, the file they send back, and the merge.
-import { inScope, isSignIn, listOf, scopeFor, screenKey } from "./routes.js";
+import { inScope, isSignIn, listOf, onLaunchpad, scopeFor, screenKey } from "./routes.js";
 import { safeLabel, safePath } from "./words.js";
 
 export const ROLES = ["Sales", "Marketing", "Finance", "Operations", "Service", "People", "Management", "Admin", "Other"];
@@ -26,7 +26,8 @@ function parse(text, problem) {
 }
 
 export function makeSetup({ scan, days = 30, now = new Date().toISOString() }) {
-  const screens = Object.values(scan.pages).filter((p) => p.status === "opened").flatMap((p) => [p.key, p.alias]).filter(Boolean);
+  // A tile that did not load is still a tile, so what staff do there is not taken for another one.
+  const screens = Object.values(scan.pages).filter((p) => p.status === "opened" || onLaunchpad(p.key, scan.params)).flatMap((p) => [p.key, p.alias]).filter(Boolean);
   return {
     type: "saas-rebuild/usage-setup", version: 1,
     app: { label: scan.scope.label, host: scan.scope.host, local: scan.scope.protocol === "http:" },
@@ -50,14 +51,16 @@ export function readSetup(text, now = new Date().toISOString(), domainOf = () =>
     scope, until: file.until,
     accounts: strings(file.accounts, (s) => /^~[0-9a-f]{8}$/.test(s)),
     params: Object.fromEntries(Object.entries(file.params && typeof file.params === "object" ? file.params : {}).filter(([path]) => path.startsWith("/") && path.length < 200).slice(0, 200)
-      .map(([path, names]) => [path, strings(names, (s) => /^(#|[a-z][\w.-]{0,39})$/.test(s))])),
+      .map(([path, names]) => [path, strings(names, (s) => /^(#|#app|[a-z][\w.-]{0,39})$/.test(s))])),
     screens: strings(file.screens, (s) => s.startsWith("/")),
   };
 }
 
 /** Screens on the admin's list keep their address, also above a record; any other keeps listed words only. */
-function keptKey(key, listed) {
+function keptKey(key, listed, app) {
   if (listed.has(key)) return key;
+  // On a launchpad the same app can start with any filter, and it is still that app.
+  if (app && listed.has(key.split("?")[0])) return key.split("?")[0];
   const list = listOf(key);
   const rest = key.slice(list.length);
   return listed.has(list) ? list + (/^[?&]:id$/.test(rest) ? rest : safePath(rest)) : safePath(key);
@@ -102,7 +105,7 @@ export function addEvent(log, { kind, url, label = "", at = new Date() }) {
   if (log.paused || !inScope(url, log.scope)) return "ignored";
   const exact = screenKey(url, log);
   if (isSignIn(exact)) return "ignored";
-  const key = keptKey(exact, new Set(log.listed));
+  const key = keptKey(exact, new Set(log.listed), onLaunchpad(exact, log.params));
   const screen = (log.screens[key] ||= { opens: 0, days: [], actions: {} });
   if (!screen.days.includes(day)) screen.days.push(day);
   if (kind === "open") screen.opens += 1;

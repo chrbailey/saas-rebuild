@@ -1,6 +1,7 @@
 // What kind of screen this is. The kind decides what its record count can prove:
 // invoices on a list were used; workflows on a list were only set up.
-import { knownWord, safePath, splitHost } from "./words.js";
+import { onLaunchpad } from "./routes.js";
+import { TERMS, knownWord, safePath, splitHost } from "./words.js";
 
 const has = (words) => new RegExp(`\\b(${words})\\b`, "i");
 const RULES = [
@@ -49,6 +50,12 @@ export function classifyRoute(label, key = "") {
   return { type: "other", kind: "screen" };
 }
 
+/** The same for a screen of a scan. All apps on a launchpad share the address before "#", so it says nothing about one of them. */
+export function kindOf(label, key, params) {
+  if (!onLaunchpad(key, params)) return classifyRoute(label, key);
+  return key.includes("#") ? classifyRoute(label, key.slice(key.indexOf("#"))) : { type: "home", kind: "screen" };
+}
+
 /**
  * Is this a list of work done, by its name or else by its address? The last word
  * decides: "sales orders" are work, and "order contacts" are people.
@@ -92,7 +99,7 @@ export function tidy(label) {
  * "Bill Frost" and "Siobhan O'Connor" each hold a listed word or letter.
  */
 export function readsLikeAFeature(text) {
-  const words = (String(text || "").match(/\p{L}[\p{L}'’]*/gu) || []).map((word) => word.replace(/['’]s?$/, ""));
+  const words = (String(text || "").replace(TERMS, "list").match(/\p{L}[\p{L}'’]*/gu) || []).map((word) => word.replace(/['’]s?$/, ""));
   return words.some((word) => word.length > 1) && words.every((word) => (word.length > 1 ? knownWord(word) : /^a$/i.test(word)));
 }
 

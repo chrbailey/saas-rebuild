@@ -36,6 +36,27 @@ would change something, such as "Refund requests". The report names both kinds,
 and menu entries that lead to another site. Open one yourself and press
 **Add the page I'm on**.
 
+## On an SAP Fiori launchpad
+
+Start on the launchpad's home page. Each tile there counts as a menu entry, and
+the scan opens its app as a screen of its own.
+
+- **Spaces:** the tabs along the top have no address, so the scan reads the one
+  that is open and names the others. Open each of them yourself, press **Add the
+  page I'm on**, then **Continue the scan**.
+- **Tiles that create, post, add, copy, import, or upload stay closed.** Such an app
+  can save a draft as soon as it opens. The report names them.
+- **Lists that wait for "Go"** are "not yet known". The scan does not press it.
+  Counting real use, below, settles those.
+- **Nothing here is called idle,** and no part is offered as one to stop paying
+  for. SAP can leave out rows that your sign-in may not see, without saying so,
+  and a launchpad shows only the apps that your roles include.
+- **The scan leaves tracks.** It opens apps as you, so SAP's own usage logs can
+  show those visits. Note the time, so you can leave them out there.
+
+This was tested on pages made with OpenUI5, the open-source part of SAP's
+controls. It has not been run on SAP's own launchpad or on a live SAP system.
+
 ## Count real use
 
 A list shows what was done. Many features, such as reports, leave no list. To
@@ -89,12 +110,13 @@ the two versions on generated cases.
 - **Used:** a list with records in it, a recent date in the app's own "last used"
   column, or counted use. For lists of set-up items, such as workflows, only the
   dates, counts of runs, or counted use will do.
-- **Idle:** needs proof. An empty list, in an account you confirm is over a year
-  old. A complete list that says "never" for each item. Or a complete list of
-  work, such as orders, with nothing new for the 13 months before the page was
-  read. Opening the report later changes nothing in it. Nothing may narrow the
-  list, and nothing on the page may be left unexplained. It still means "the scan
-  saw no use", so ask the people who would know.
+- **Idle:** needs proof, and is never used on an SAP launchpad. An empty list, in
+  an account you confirm is over a year old. A complete list that says "never"
+  for each item. Or a complete list of work, such as orders, with nothing new for
+  the 13 months before the page was read. Opening the report later changes nothing
+  in it. Nothing may narrow the list, and nothing on the page may be left
+  unexplained. It still means "the scan saw no use", so ask the people who would
+  know.
 - **Not yet known:** everything else. Examples are a board of cards, a list with a
   filter or a control the scan does not recognise, a screen that waits for a
   search, a queue that can be empty because the work is done, a list that does not
@@ -132,11 +154,13 @@ python skills/saas-rebuild/tools/render_status.py runs/example
 
 ## Limits
 
-- It has been tested on a fictional app, not on a live vendor account. Expect
+- It has been tested on fictional apps, not on a live vendor account. Expect
   gaps, and check surprising results in the app itself.
 - It sees what the signed-in person can see. Work done through an API or
   another system does not show.
 - It reads English labels.
+- On an SAP launchpad it does not read an app that opens in a frame from another
+  address, and does not follow a tile without an address. It names such a tile.
 - An empty page gets about seven seconds to fill. An app that says "nothing here"
   for longer than that before its list arrives can look idle.
 - It cannot see a filter that an app applies without showing it on the page.
@@ -163,6 +187,6 @@ node --test tests/extension/*.e2e.mjs
 The second set needs a browser. It runs the real extension against a fictional
 app with planted customer names, links that would do damage, and known answers.
 It also reads a set of page layouts that are easy to get wrong and 1,500 random
-menus with a known answer, and tries an app
+menus with a known answer, scans a made-up SAP Fiori launchpad, and tries an app
 with its own background worker, an app that saves while its page closes, a second
 window, and a browser restart.
