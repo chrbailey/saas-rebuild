@@ -162,6 +162,7 @@ node --test tests/extension/*.e2e.mjs
 
 The second set needs a browser. It runs the real extension against a fictional
 app with planted customer names, links that would do damage, and known answers.
-It also reads a set of page layouts that are easy to get wrong, and tries an app
+It also reads a set of page layouts that are easy to get wrong and 1,500 random
+menus with a known answer, and tries an app
 with its own background worker, an app that saves while its page closes, a second
 window, and a browser restart.

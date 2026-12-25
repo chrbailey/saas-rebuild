@@ -485,6 +485,10 @@ test("a part is not offered for cancelling when a menu entry near it cannot be p
     "an entry in a box": `${flat}<div>${link("Invoices")}<span>New</span></div>`,
     "a button between entries": `${flat}<button>Add order</button>${link("Invoices")}${link("Payments")}`,
     "an entry that is a plain button": `${flat}<button>Invoices</button>`,
+    "a plain button before the first entry": `<h4>Sales</h4><button>Invoices</button>${link("Quotes")}${link("Orders")}`,
+    "an entry with no address before the others": `<h4>Sales</h4><div role="menuitem">Invoices</div>${link("Quotes")}${link("Orders")}`,
+    "a button that could be a heading or an entry": `<h4>Work</h4><ul>${li("Payments")}</ul><button>Sales</button>${link("Quotes")}${link("Orders")}`,
+    "a closed menu before the first entry": `<h4>Sales</h4><button aria-expanded="false">Invoices</button>${link("Quotes")}${link("Orders")}`,
     "an entry beside one with a list of its own": `<h4>Sales</h4><div>${link("Quotes")}<ul>${li("Orders")}</ul></div><div>${link("Invoices")}</div>`,
     "a list beside an entry with a list of its own": `<h4>Sales</h4><div>${link("Quotes")}<ul>${li("Orders")}</ul></div><ul>${li("Invoices")}</ul>`,
     "a menu that opens with a click": `${flat}<button aria-haspopup="menu">Invoices</button>`,
@@ -506,7 +510,7 @@ test("a part is not offered for cancelling when a menu entry near it cannot be p
   }));
   assert.deepEqual(offered, Object.fromEntries(Object.keys(menus).map((what) => [what, []])));
   // The same part is offered when the menu leaves no doubt.
-  for (const menu of [`${flat}<button>Add order</button>`, `<div>${flat}</div>${link("Invoices")}`, `${flat}<h4>Money</h4>${link("Invoices")}`, `<ul>${title}${li("Quotes", "Orders")}<li class="title">Money</li>${li("Invoices")}</ul>`, `<h4>Sales</h4><ul>${li("Quotes", "Orders")}</ul>${link("Invoices")}`]) {
+  for (const menu of [`<button aria-expanded="true">Sales</button><div>${link("Quotes")}${link("Orders")}</div>`, `<button>Sales</button><ul style="display:none">${li("Quotes", "Orders")}</ul>`, `${flat}<button>Add order</button>`, `<h4>Sales</h4><button>Add order</button>${link("Quotes")}${link("Orders")}`, `<div>${flat}</div>${link("Invoices")}`, `${flat}<h4>Money</h4>${link("Invoices")}`, `<ul>${title}${li("Quotes", "Orders")}<li class="title">Money</li>${li("Invoices")}</ul>`, `<h4>Sales</h4><ul>${li("Quotes", "Orders")}</ul>${link("Invoices")}`]) {
     assert.deepEqual((await scanMenu(menu)).site.audit.cancel.map((c) => c.what), ["Sales"], menu);
   }
 });

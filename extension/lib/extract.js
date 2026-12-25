@@ -60,31 +60,48 @@ export async function extractPage(options = {}) {
   const ROW = "tbody tr,[role=row],[role=listitem] article,[role=gridcell]";
   const RECENTS = /\b(recent|recently|favou?rites?|pinned|starred|bookmarks?|last viewed|jump back|continue where)\b/i;
 
-  const FOLD = "button,[role=button],[aria-expanded],[aria-haspopup],summary";
+  const BUTTON = "button,[role=button],[role=menuitem],[role=tab],[aria-haspopup],[aria-expanded],summary";
   const LIST = "ul,ol,menu,[role=menu],[role=list],[role=group]";
+  // Buttons that do something here, and open no screen.
+  const ACTS = /^\W*(add|new|create|collapse|hide|close|search|filter|sort|edit|pin|toggle)\b/i;
   /** Whether a box beside a menu entry is an entry of the same kind, and not a list or a part of its own. */
   function alike(el, node) {
     if (el.localName !== node.localName || el.matches(LIST)) return false;
     const inside = el.querySelectorAll("a[href]").length;
     return el.matches("a[href]") || inside === 1 || (inside > 1 && el.localName === "li");
   }
-  /** What stands before an entry and can be its heading. With `beside`, entries side by side share the one above the first. */
-  function above(node, beside) {
+  /**
+   * What stands above a menu entry and can be its heading. Entries side by side share the
+   * one above the first. A button, a counter, or a badge below a heading does not replace it.
+   */
+  const maybe = new Set();
+  function above(node) {
     let before = node.previousElementSibling;
-    for (let n = 0; beside && before && n < 60 && alike(before, node); n += 1) before = before.previousElementSibling;
-    if (!before) return null;
-    // A list item that folds, or that says two things, is an entry of its own.
-    if (before.localName === "li" && (before.querySelector(`${FOLD},ul,ol`) || pieces(before).length > 1)) return null;
-    // "Add order" between two entries is a button, not a heading.
-    if (beside && before.matches("button:not([aria-expanded]),[role=button]:not([aria-expanded])") && before.previousElementSibling && alike(before.previousElementSibling, node)) return null;
-    return before;
+    for (let n = 0; before && n < 60 && alike(before, node); n += 1) before = before.previousElementSibling;
+    let button = null;
+    for (let n = 0; before && n < 10 && !before.matches("a[href]") && !before.querySelector("a[href]"); n += 1) {
+      const text = label(before);
+      const press = before.matches(BUTTON) ? before : before.querySelector(BUTTON);
+      // A list item that folds, or that says two things, is an entry of its own.
+      const entry = before.localName === "li" && (press || before.querySelector("ul,ol") || pieces(before).length > 1);
+      const open = press && (press.getAttribute("aria-expanded") === "true" || (visible(press) && !visible(node)));
+      const only = press && !open && label(press) === text;
+      if (!entry && !only && !(text && (!/\p{L}/u.test(text) || /^(new|beta)$/i.test(text)))) return before;
+      // With no heading above it, a button can be the heading of a part, or an entry.
+      if (only && !entry && !ACTS.test(text)) button = before;
+      before = before.previousElementSibling;
+    }
+    // Between two entries it is an entry too.
+    if (before && alike(before, node)) return null;
+    if (button) maybe.add(button);
+    return button;
   }
   /** The heading over a part of the page, and the text of it. */
   function headOf(el, beside) {
     for (let node = el, n = 0; node && n < 6 && !node.matches("nav,aside,header,body"); node = up(node), n += 1) {
       const named = node !== el && node.getAttribute("aria-label");
       if (named) return { el: node, text: clean(named, 40) };
-      const heading = above(node, beside);
+      const heading = beside ? above(node) : node.previousElementSibling;
       if (heading && !heading.matches("a[href]") && !heading.querySelector("a[href],input,table")) {
         const text = label(heading);
         if (text && text.length <= 40) return { el: heading, text };
@@ -116,6 +133,7 @@ export async function extractPage(options = {}) {
     const closes = (next, head) => parts.has(next) && (/^h[1-6]$/.test(next.localName) || (next.localName === head.localName && next.className === head.className));
     return inOrder.filter((head, place) => {
       if (!parts.has(head)) return false;
+      if (maybe.has(head)) return true;
       const { members } = parts.get(head);
       let box = members[0];
       while (box && (box.matches("a,li") || box.querySelectorAll("a[href]").length < 2 || !members.every((el) => box.contains(el)))) box = box.parentElement;
@@ -161,7 +179,7 @@ export async function extractPage(options = {}) {
     const opens = el.hasAttribute("aria-haspopup") || el.hasAttribute("aria-expanded") || el.localName === "summary";
     if (opens || el.matches("[role=menuitem],[role=tab]")) { unopened.push(label(el)); partGroups.push(place(el)); }
     // A plain button can open a screen of the part it stands in. "Add order" and an icon do not.
-    else if (/\p{L}/u.test(label(el)) && !/^\W*(add|new|create|collapse|hide|close|search|filter|sort|edit|pin|toggle)\b/i.test(label(el))) partGroups.push(place(el));
+    else if (/\p{L}/u.test(label(el)) && !ACTS.test(label(el))) partGroups.push(place(el));
   }
   partGroups.push(...unsureParts());
 

@@ -48,10 +48,12 @@ that failed first.
 
 - A green suite in a prepared browser is not a run of the product. Use the recipe
   after each change under `extension/`.
-- Have a fix reviewed by someone who did not write it. The first version of the
-  menu fix passed all its tests, and could have suggested to stop paying for a part
-  with a screen in daily use. The review found that by running odd menus through
-  it, and those menus are tests now.
+- Have a fix reviewed by someone who did not write it. The first menu fix passed
+  all its tests, and could have suggested to stop paying for a part with a screen
+  in daily use. The review found that by running odd menus through it.
+- Hand-picked cases were not enough for that rule. The second version passed the
+  reviewer's cases too, and 1,500 random menus with a known answer still broke it.
+  They are a test now (`tests/extension/menus.e2e.mjs`).
 - Saved evidence has to reach the verdict. The scan had already stored the newest
   date in the invoice list, and the rule that judged the list did not look at it.
 
