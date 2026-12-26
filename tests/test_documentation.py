@@ -124,3 +124,23 @@ def test_issue_templates_parse_and_are_linked_from_readme():
     recipe_form = yaml.safe_load((ISSUE_TEMPLATES / "recipe-verification.yml").read_text(encoding="utf-8"))
     ids = {block.get("id") for block in recipe_form["body"]}
     assert {"app", "routes-tried", "worked", "failed", "docs-links", "date"} <= ids
+
+
+def test_readme_covers_every_part_of_the_system():
+    """The Chrome extension shipped while the README's component table left it out."""
+    readme = README.read_text(encoding="utf-8")
+    listed = subprocess.run(["git", "ls-files"], cwd=REPO_ROOT, text=True, capture_output=True, check=True)
+    files = listed.stdout.splitlines()
+
+    def found(pattern, shown):
+        return {shown.format(match[1]) for line in files if (match := re.match(pattern, line))}
+
+    parts = {
+        "folders": found(r"([^/]+/)", "`{}"),
+        "tools": found(r"skills/saas-rebuild/tools/([^/]+\.py)$", "`{}`"),
+        "skills": found(r"(skills/[^/]+/SKILL\.md)$", "({})"),
+        "guides": found(r"(docs/migration-v[^/]+\.md)$", "({})"),
+    }
+    assert all(len(names) > 1 for names in parts.values()), parts
+    missing = sorted(name for names in parts.values() for name in names if name not in readme)
+    assert not missing, f"README.md does not mention: {missing}"

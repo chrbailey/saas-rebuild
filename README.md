@@ -6,35 +6,33 @@
 
 > **Prove what your SaaS actually does. Keep every byte of your data. Rebuild only the part you need.**
 
-**Auditing NetSuite?** Sign in to NetSuite in Chrome, open the Claude in Chrome
-side panel, and paste the [audit prompt](skills/saas-rebuild/references/netsuite-chrome-audit.md).
-Claude starts with transaction script deployments and returns a first report
-with the records they affect, their triggers, and any evidence they ran.
-Type **continue** to review more deployments and related forms, fields, and
-workflows. See the [fictional first report](skills/saas-rebuild/references/netsuite-audit-example.md).
-
-**Want to know what a whole app is used for?** The
-[SaaS Usage Audit extension for Chrome](extension/README.md) opens the menu
-pages of an app you administer and writes one report: used, idle, not yet
-known, and what could replace the used parts. Staff who agree can also count
-their own use for a few weeks. It has been tested on a fictional app, not yet
-on a live vendor account.
-
-**Optional API workspace:**
-**[saas-rebuild-workspace-christopher-baileys-projects-7c988399.vercel.app](https://saas-rebuild-workspace-christopher-baileys-projects-7c988399.vercel.app)**
-Paste your own Anthropic API key (it is stored only in your browser and sent
-only to Anthropic; there is no backend and no account), name the tenant you
-administer or paste an export, and the workspace walks you through the audit
-as a chat. Within five minutes you are answering the scoping questions; a
-full teardown is a longer conversation and costs real API usage. Free and
-open source (MIT).
-
 Renewal in six weeks and nobody can say which of the modules you pay for are
 used? Migration on the calendar with the data export scheduled for *after*
 the contract decision, when the attachments, audit history, and configuration
-that explain the data are the first things lost? SaaS Rebuild is a protocol
-for auditing a SaaS or ERP tenant you administer, with tooling that makes
-the audit checkable. You walk away with three things:
+that explain the data are the first things lost?
+
+SaaS Rebuild is a free, open-source (MIT) set of tools for a business app or ERP
+that you administer. They help you find out which parts your company uses, get a
+full copy of your data out, and plan a smaller replacement for the parts that
+matter.
+
+### Start with your question
+
+| Your question | Use this | What you need | What you get |
+|---|---|---|---|
+| What does my company use in this app? | [Chrome extension](#the-chrome-extension) | Chrome and an admin sign-in | One report: used, idle, not yet known, and what could replace the used parts |
+| Which apps on our SAP Fiori launchpad get used? | The same extension, [on the launchpad](extension/README.md#on-an-sap-fiori-launchpad) | Chrome and a launchpad sign-in | Each app as used or not yet known. It never calls one idle |
+| Which scripts touch our NetSuite transactions? | [NetSuite audit prompt](#the-netsuite-audit-prompt) | Claude in Chrome and a NetSuite Administrator session | A first report on script deployments, their triggers, and any evidence they ran |
+| Can something do a first pass for me? | [Autopilot](#autopilot-log-in-approve-once-watch) | Claude Code and your own sign-in | A live status page, then one spec to build from |
+| Should we renew, shrink, or replace it? | [Full teardown](#what-a-teardown-produces), in Claude Code or the [browser workspace](https://saas-rebuild-workspace-christopher-baileys-projects-7c988399.vercel.app) | Admin access, exports, and time | A cited verdict for every feature, an export plan, and a rebuild plan |
+| How do I get our data out? | [Extraction recipes](#every-documented-way-to-get-your-data-out-of-29-b2b-apps) | Nothing | The documented export routes for 29 apps |
+| What does a finished rebuild look like? | [Export-compliance screening](#reference-rebuild-export-compliance) | Python 3.11 or later | A working replacement for one kind of SaaS |
+
+You can start small: the extension's results load into the full toolkit, so a
+first scan is a head start on a full teardown.
+[How the parts work together](#how-the-parts-work-together) shows the path.
+
+**What a full teardown leaves you with:**
 
 - **An evidence-cited verdict for every feature**, KEEP / SIMPLIFY / DROP /
   DEFER. The schemas reject a verdict with no cited evidence, and the
@@ -56,14 +54,22 @@ smaller.
 data, observed workflows, integrations, contracts, and history. It does not
 touch vendor source code or bypass access controls. The 29 export recipes are
 researched from vendor documentation and not yet verified against live
-tenants, so every route is a hypothesis to check in your own account. Use it
-only on software and data you are authorized to administer.
+tenants, so every route is a hypothesis to check in your own account. The other
+parts have limits too, and [what is in this repository](#what-is-in-this-repository)
+says how far each one has been tested. Use it only on software and data you are
+authorized to administer.
+
+**Looking for problems in SAP transactions instead?** That is a separate
+project, [SAP Transaction Forensics](https://github.com/chrbailey/SAP-Transaction-Forensics).
+It reads the orders, deliveries, invoices, and journal entries themselves, and
+looks for problems in them. SaaS Rebuild looks at features and screens, and asks
+which of them are used.
 
 ## Five-minute quickstart (no tenant required)
 
-For NetSuite, the Chrome side panel route above uses the signed-in Claude
-session and the active NetSuite tab. The options below cover the separate
-API workspace, Claude Code, and local validation.
+Ready to look at an app of your own? Go to [the Chrome extension](#the-chrome-extension)
+or [the NetSuite audit prompt](#the-netsuite-audit-prompt). The three doors below
+let you try the rest without one.
 
 **Door 1 — the hosted browser workspace, nothing to install.**
 
@@ -169,9 +175,11 @@ for the people who have to sign off:
 | Artifact | Role |
 |---|---|
 | `teardown.json` | Resumable run state, preflight status, data boundary, and action log |
+| `autopilot.json` | The steps of an autopilot run, what the signed-in role can do, and what still needs a person |
 | `success-profile.json` | Approved, pre-evidence outcomes, weighted criteria, acceptance methods, non-goals, and constraints |
 | `evaluation-scorecard.json` | Evidence-cited benchmark crosswalk with score, assessed coverage, must-have gate, and benchmark digest |
 | `feature-inventory.json` | Features, usage, verdicts, and typed evidence citations |
+| `interviews.jsonl` | Optional: pseudonymous interview statements, given with consent, that interview citations link to |
 | `inventory.md` | Human-readable surface inventory |
 | `usage-analysis.md` | KEEP / SIMPLIFY / DROP / DEFER decisions and reasons |
 | `graph.json` | Typed feature, process, entity, script, report, and integration graph |
@@ -181,6 +189,10 @@ for the people who have to sign off:
 | `REBUILD_PLAN.md` | Target selection, milestones, bridges, replay criteria, and cutover gates |
 
 Verdicts control what is rebuilt; they never control what is preserved.
+
+Two tools turn the same folder into pages for people: `status.html`, the live
+results page, and `rebuild-spec.html` with its `rebuild-spec.json`, the spec to
+build from. The [command-line tools](#command-line-tools) section has both.
 
 Here is what a verdict table looks like, copied from the
 [synthetic worked example](examples/synthetic-crm)'s `usage-analysis.md`.
@@ -200,6 +212,65 @@ DROP. `ev-tax-window` covers 60 days that exclude year end, so zero runs
 cannot demote an annual obligation, and the feature is DEFER with usage
 `unknown`. That asymmetry is the rule the validator enforces: configuration
 alone does not prove use, and a short window does not prove non-use.
+
+## The Chrome extension
+
+The [SaaS Usage Audit extension](extension/README.md) is the quickest way to see
+what one app is used for. Sign in to the app as its admin, open the extension,
+and approve that one site. It opens the app's menu pages, reads the lists on
+them, and writes one report.
+
+- **Used** needs evidence: a list with records in it, a recent date in the app's
+  own "last used" column, or counted use by staff. For lists of set-up items, such
+  as workflows, records alone are not enough.
+- **Idle** needs proof too, such as an empty list in an account you confirm is
+  over a year old.
+- **Not yet known** is everything else. It is never counted as idle.
+
+Fixed rules decide this, never a model. The guide lists
+[all of them](extension/README.md#how-it-decides).
+
+Then you can:
+
+- **Count real use.** Staff who agree can count the screens and buttons they use
+  for a few weeks. Each person sends a file back, and you add it to the report.
+- **Answer "Would work stop?"** for each used feature. The answers decide what a
+  replacement must do.
+- **Ask for a replacement plan.** This is optional. The report shows the exact
+  text first, and you can paste it into Claude or use your own Anthropic API key.
+- **Save the results** as a web page or PDF, a CSV table, or an audit file that
+  the rest of this toolkit can load.
+
+**What it leaves alone.** It does not press the app's buttons, fill in its forms,
+or read cookies or passwords. It blocks edit and delete requests (PUT, PATCH, and
+DELETE) from the scan tab while it runs. It does not block POST, because many apps
+use POST to read, so a page that saves something when it opens can still do so.
+Results stay in your browser until you save or send them.
+
+**On an SAP Fiori launchpad** it opens each tile's app as a screen of its own.
+Nothing there is called idle and no replacement is suggested, because a launchpad
+shows only the apps your roles include, and SAP can leave out rows your sign-in
+may not see.
+
+**How far it has been tested:** on fictional apps, and on a mock launchpad built
+with OpenUI5. It has not been run on a live vendor account, a real SAP system, or
+SAP's own launchpad. It is not in the Chrome Web Store or in the GitHub Releases,
+so you [load it from this repository](extension/README.md#install-it).
+
+## The NetSuite audit prompt
+
+Sign in to NetSuite in Chrome, open the Claude in Chrome side panel, and paste the
+[audit prompt](skills/saas-rebuild/references/netsuite-chrome-audit.md). Claude
+starts with transaction script deployments and returns a first report with the
+records they affect, their triggers, and any evidence they ran. Type **continue**
+to review more deployments and the related forms, fields, and workflows. The
+prompt keeps Claude to read-only pages and tells it not to open individual
+transactions, customers, or employees.
+
+See the [first report](skills/saas-rebuild/references/netsuite-audit-example.md)
+it aims for, which is fictional. The hosted workspace has the same prompt with a
+copy button on its [NetSuite page](https://saas-rebuild-workspace-christopher-baileys-projects-7c988399.vercel.app/#/netsuite). Neither
+needs an API key.
 
 ## Autopilot: log in, approve once, watch
 
@@ -222,7 +293,8 @@ no scorecard; it lists those as follow-ups. The
 [autopilot protocol](skills/saas-rebuild/references/autopilot.md) is
 app-neutral. The first app-specific
 [run sheet is for HubSpot](skills/saas-rebuild/references/autopilot-hubspot.md)
-and has been checked twice against a live Free-plan account.
+and has been checked twice against a live Free-plan account. Paid-tier screens and
+non-admin accounts are still unverified there.
 
 When the pass finishes, one command turns the run folder into a portable
 spec, `rebuild-spec.json` with a readable `rebuild-spec.html` beside it:
@@ -236,6 +308,54 @@ build, what is still undecided, and the recorded history cases a rebuild has
 to reproduce. Any person or language model can build from that one file.
 
 The results page is not sent anywhere unless you choose to share it.
+
+## How the parts work together
+
+Most routes end in the same kind of folder, so you can begin with the quickest one
+and go deeper later.
+
+```mermaid
+flowchart TD
+    X["Chrome extension"] -->|audit file| I["import_audit.py"]
+    I --> F["Run folder<br/>teardown.json · feature-inventory.json"]
+    P["Autopilot in Claude Code"] --> F
+    T["Full teardown<br/>Claude Code or browser workspace"] --> F
+    R["Extraction recipes"] -.->|export routes to check| T
+    J["Jev model perception<br/>optional, can only raise scrutiny"] -.-> F
+    F --> V["validate_artifacts.py<br/>refuses what the evidence does not support"]
+    F --> S["render_status.py<br/>status.html"]
+    F --> B["build_spec.py<br/>rebuild-spec.json and .html"]
+```
+
+- **The extension's word is not taken on trust.** `import_audit.py` works out every
+  usage and verdict again with the toolkit's own rules, and refuses a file that
+  does not agree.
+- **The browser workspace has no file system.** It gives you each file as a
+  download, and you put them in one folder to run the tools on them.
+- **The NetSuite prompt gives a written report,** not files for this folder. Use it
+  as a starting point for a teardown.
+- **Export-compliance screening stands alone.** It is an example of a finished
+  rebuild, not a step in a teardown.
+
+## Command-line tools
+
+They run on your own computer, from a clone of this repository. Most of them read a
+run folder, such as `runs/example`.
+
+| Tool | What it does | Command |
+|---|---|---|
+| `import_audit.py` | Loads the Chrome extension's audit file into a new run folder | `python skills/saas-rebuild/tools/import_audit.py audit.json runs/example` |
+| `render_status.py` | Writes `status.html`, the results page | `python skills/saas-rebuild/tools/render_status.py runs/example` |
+| `build_spec.py` | Writes `rebuild-spec.json` and `rebuild-spec.html` | `python skills/saas-rebuild/tools/build_spec.py runs/example` |
+| `validate_artifacts.py` | Checks a complete teardown, file by file and across files | `python skills/saas-rebuild/tools/validate_artifacts.py runs/example` |
+| `jev_run.py` | Runs the optional model perception; offline and off by default | `python skills/saas-rebuild/tools/jev_run.py --mode offline runs/example` |
+| `run_evals.py` | Checks and prints the skill's evaluation cases | `python skills/saas-rebuild/tools/run_evals.py` |
+| `xscreen` | Screens a party list against U.S. government lists | See the [export-compliance skill](skills/export-compliance/SKILL.md) |
+
+Only the validator needs a package, listed in
+[`requirements.txt`](skills/saas-rebuild/requirements.txt). The others use Python's
+standard library. A folder from the extension or from autopilot is a first pass, so
+the validator fails on it and lists the files a full teardown still has to add.
 
 ## Every documented way to get your data out of 29 B2B apps
 
@@ -363,6 +483,10 @@ separating claims from their enforcement:
   evidence, dataset lineages crossing roles, path escapes, and digest drift; a
   synthetic teardown exercises it end-to-end in CI, and the Markdown rendered
   from that teardown is tested against its JSON.
+- The Chrome extension is run in a real browser in CI, against a fictional app with
+  planted customer names, links that would do damage, and known answers, and
+  against a mock SAP Fiori launchpad. Its rules are compared with the toolkit's
+  own rules on generated cases.
 - The reference screening engine runs 379 standard-library tests across Python
   3.11 to 3.14, including adversarial fail-closed cases and determinism checks.
 - Skill archives are built from sorted source bytes with fixed metadata; CI
@@ -378,16 +502,20 @@ what each test surface does, and does not, establish.
 
 ## What is in this repository
 
-| Component | Maturity | Purpose |
+| Part | What it is for | How far it has been tested |
 |---|---|---|
-| [`saas-rebuild`](skills/saas-rebuild/SKILL.md) | Protocol / Claude Code skill | Runs the evidence, preservation, architecture, and replay workflow |
-| [Browser workspace](web/README.md) | Static app, bring your own key, [hosted on Vercel](https://saas-rebuild-workspace-christopher-baileys-projects-7c988399.vercel.app) | Runs the same protocol from a browser with no install; emits artifacts as downloads |
-| [Extraction recipes](skills/saas-rebuild/corpus/README.md) | Document-derived route hypotheses | Seeds authorized extraction and preservation planning; tenant verification is still required |
-| [Machine contracts](skills/saas-rebuild/templates) | JSON Schema 2020-12 | Constrain features, citations, paired cases, run state, graphs, and preservation manifests |
-| [Technical playbooks](skills/saas-rebuild/references) | Reviewable methodology | Extraction, process mining, and dependency analysis with explicit failure conditions |
-| [Synthetic worked example](examples/synthetic-crm) | Executable documentation | Shows the artifacts and cross-file lineage without tenant data |
-| [Skill evals](skills/saas-rebuild/evals/evals.json) | Evaluation specification | Realistic tasks and verifiable expectations for fresh-session A/B testing |
-| [`export-compliance`](skills/export-compliance/SKILL.md) | Reference implementation | Demonstrates the intended end state: deterministic core, optional model judgment, human gate, audit trail |
+| [Chrome extension](extension/README.md) | Shows what one app is used for, from your signed-in browser | In a real browser, on fictional apps and a mock Fiori launchpad. Never on a live account |
+| [`saas-rebuild` skill](skills/saas-rebuild/SKILL.md) | The full teardown protocol, for Claude Code | Its contracts, tools, and worked example are tested. Its results depend on the model, your access, and your review |
+| [Autopilot](skills/saas-rebuild/references/autopilot.md) | A hands-off first pass, run by the same skill | The HubSpot run sheet: two live runs on a Free plan |
+| [NetSuite audit prompt](skills/saas-rebuild/references/netsuite-chrome-audit.md) | A read-only script audit in Claude in Chrome | Only a fictional example is published |
+| [Browser workspace](web/README.md) | The same protocol as a chat with your own API key, [hosted on Vercel](https://saas-rebuild-workspace-christopher-baileys-projects-7c988399.vercel.app) | Browser handlers are tested with mocked replies |
+| [Extraction recipes](skills/saas-rebuild/corpus/README.md) | Documented export routes for 29 apps | Checked against a schema. All 29 are still marked as unverified on a live account |
+| [Machine contracts](skills/saas-rebuild/templates) | JSON Schemas for the data files a teardown writes | Tested with valid and invalid cases |
+| [Playbooks](skills/saas-rebuild/references) | Extraction, process mining, and dependency analysis, each with its failure conditions | Method documents, not code, so they are reviewed rather than tested |
+| [Model perception](skills/saas-rebuild/references/model-perception.md) | Optional: lets TypeSafe's Jev model flag evidence for a second look | Tested offline, plus one recorded live call on synthetic data |
+| [Worked example](examples/synthetic-crm) | A finished teardown of a made-up CRM | Validated on every change |
+| [Skill evals](skills/saas-rebuild/evals/evals.json) | Realistic tasks for comparing sessions with and without the skill | Their structure is checked. People grade the results |
+| [`export-compliance` skill](skills/export-compliance/SKILL.md) | Restricted-party screening, as an example of a finished rebuild | 379 tests on made-up parties. Not legal certification |
 
 The `saas-rebuild` skill is an executable instruction and evidence protocol,
 not a universal connector or a crawler that works on every product unchanged.
@@ -395,24 +523,39 @@ Platform APIs, permissions, retention windows, and data models differ; the
 agent follows the protocol using the authorized tools available for that
 tenant.
 
-Version 0.10 adds optional, boundary-gated Jev/System One perception without
-giving the model ownership of any teardown decision. The deterministic core
-still runs fully offline; Jev annotations are server-side/CLI only and may
-only raise scrutiny. See the [model-perception contract](skills/saas-rebuild/references/model-perception.md).
-Version 0.11 adds an optional `interviews.jsonl` of pseudonymous, consent-scoped
-interview statements that interview citations link to. Version 0.12 lets Jev
-suggest which feature an unlinked statement describes; only an analyst links it. Version 0.13
-adds a hands-off autopilot first pass with a live status page, and one portable
-rebuild spec per run.
+Where things live:
 
-Existing users should read the [v0.12 → v0.13 migration guide](docs/migration-v0.13.md),
-the [v0.11 → v0.12 migration guide](docs/migration-v0.12.md),
-the [v0.10 → v0.11 migration guide](docs/migration-v0.11.md),
-the [v0.9 → v0.10 migration guide](docs/migration-v0.10.md),
-the [v0.8 → v0.9 migration guide](docs/migration-v0.9.md),
-and, for older outputs, the [v0.7 → v0.8 guide](docs/migration-v0.8.md) and
-[v0.6 → v0.7 guide](docs/migration-v0.7.md) rather than changing the version
-field on old outputs.
+| Folder | Holds |
+|---|---|
+| `extension/` | The Chrome extension |
+| `skills/saas-rebuild/` | The protocol, its playbooks, schemas, recipes, evals, and command-line tools |
+| `skills/export-compliance/` | The screening skill and its `xscreen` engine |
+| `web/` | The browser workspace. `web/data/` is a synced copy of the skills, so change the skills instead |
+| `examples/` | The worked example |
+| `docs/` | The [method](docs/methodology.md), the [assurance case](docs/assurance-case.md), migration guides, [research briefs](docs/corpus-batches) for the 71 apps without a recipe, session logs, and outreach drafts |
+| `.claude-plugin/` | The files that let Claude Code install the skills as a plugin |
+| `.claude/skills/` | For contributors: how to run the packaged extension by hand |
+| `tests/`, `scripts/`, `.github/` | Tests, packaging, and the automated checks |
+| `dist/` | Where packaging puts the ZIP files, which are not committed |
+
+### Versions
+
+The two skills are released together as ZIP files. The current release has
+`saas-rebuild` 0.13.0 and `export-compliance` 0.3.0. The Chrome extension (0.1.0)
+and `import_audit.py` were added after that release, so for now they are only in
+this repository.
+
+| `saas-rebuild` version | What it added | Moving up to it |
+|---|---|---|
+| 0.13 | Autopilot, the live status page, one portable rebuild spec per run, and the NetSuite prompt | [v0.12 → v0.13](docs/migration-v0.13.md) |
+| 0.12 | Jev can suggest which feature an unlinked statement describes; only an analyst links it | [v0.11 → v0.12](docs/migration-v0.12.md) |
+| 0.11 | `interviews.jsonl`, for pseudonymous, consent-scoped interview statements | [v0.10 → v0.11](docs/migration-v0.11.md) |
+| 0.10 | Optional Jev model perception. It runs from the command line only, can only raise scrutiny, and never owns a verdict | [v0.9 → v0.10](docs/migration-v0.10.md) |
+| 0.7 to 0.9 | A success benchmark locked before the evidence and a scorecard (0.9), stricter checks (0.8), and cited evidence for every conclusion (0.7) | [v0.8 → v0.9](docs/migration-v0.9.md), [v0.7 → v0.8](docs/migration-v0.8.md), [v0.6 → v0.7](docs/migration-v0.7.md) |
+
+Follow the guides rather than changing the version field on old outputs. The
+`scripts/migrate_*.py` files are for maintainers: they update this repository, not
+your teardowns.
 
 ## Reference rebuild: export compliance
 
@@ -440,7 +583,10 @@ export rights, or prohibited automated access changes the risk.
 never crossed a network. A hosted model or remote browser or MCP connector can
 receive whatever content it is shown. In the browser workspace, everything you
 paste is sent to Anthropic's API under your own key and account terms; the
-workspace itself has no server and stores nothing outside your browser.
+workspace itself has no server and stores nothing outside your browser. The
+Chrome extension also has no server. It sends nothing out unless you ask it for a
+replacement plan with your own API key. Counting staff use may need notice or
+consent where you work, so check your local rules first.
 Before acquisition, record the actual model, connector, storage, residency,
 retention, and approval boundary in `teardown.json`; then minimize fields and
 aggregate whenever record-level data is unnecessary.
@@ -486,5 +632,20 @@ who run these applications confirm or correct it. Read
 [CONTRIBUTING.md](CONTRIBUTING.md) before changing a schema, public claim, or
 release artifact, and report security issues through the process in
 [SECURITY.md](SECURITY.md), not a public issue.
+
+To run the checks yourself:
+
+```bash
+python -m pip install --requirement requirements-dev.txt
+python -m pytest tests/ -q                                  # contracts, tools, and docs
+node --test tests/web-workspace.test.cjs                    # the browser workspace
+node --test tests/extension/*.test.mjs                      # the extension's rules
+npm install --no-save --no-package-lock --ignore-scripts playwright@1.63.0
+npx playwright install chromium
+node --test tests/extension/*.e2e.mjs                       # the extension in a browser
+(cd skills/export-compliance/tools && python -m unittest discover -s xscreen/tests -t .)
+python scripts/package_skills.py --check                    # release archives
+python scripts/package_extension.py dist/extension.zip      # the extension as a ZIP
+```
 
 Licensed under the [MIT License](LICENSE).
