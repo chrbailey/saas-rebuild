@@ -54,8 +54,11 @@ def test_each_button_of_the_panel_has_one_action_of_its_own():
     assert set(actions) == set(re.findall(r'(?:button|risky)\("([\w-]+)"', source))
 
 
-def test_offer_is_the_same_everywhere():
-    assert (EXTENSION / "offer.json").read_bytes() == (ROOT / "skills/saas-rebuild/offer.json").read_bytes()
+def test_nothing_that_ships_asks_for_money():
+    shipped = [p for folder in (EXTENSION, ROOT / "skills/saas-rebuild") for p in folder.rglob("*") if p.suffix in {".js", ".html", ".json", ".md", ".py"}]
+    assert len(shipped) > 50
+    asks = [str(p.relative_to(ROOT)) for p in shipped if p.name == "offer.json" or re.search(r"buy\.stripe\.com|Book the review", p.read_text(encoding="utf-8"))]
+    assert asks == []
 
 
 def test_zip_is_reproducible_and_complete(tmp_path):

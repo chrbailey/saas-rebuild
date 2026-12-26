@@ -235,10 +235,7 @@ The spec lists what to build (only features with usage evidence), what not to
 build, what is still undecided, and the recorded history cases a rebuild has
 to reproduce. Any person or language model can build from that one file.
 
-The results page can end with an optional paid review by ERP Access, the
-maintainer. The button appears only when `skills/saas-rebuild/offer.json`
-carries a payment link; delete the link, or the file, to remove it. Nothing
-is sent anywhere unless you choose to share it.
+The results page is not sent anywhere unless you choose to share it.
 
 ## Every documented way to get your data out of 29 B2B apps
 

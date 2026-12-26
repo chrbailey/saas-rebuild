@@ -212,9 +212,6 @@ leave model perception to a later, reviewed run.
   system-of-record replay pair as an acceptance test. The tool copies and
   counts; it makes no judgment, and it writes the spec's limits itself.
   Never edit the spec by hand: fix the evidence and rebuild it.
-- An optional review offer at the foot of a finished page, shown only when
-  `offer.json` beside `SKILL.md` carries an `https://` payment link. The run
-  never opens that link and sends nothing to its seller.
 - The artifacts a first pass can honestly produce: `teardown.json`,
   `success-profile.json`, `feature-inventory.json`, `pairs.jsonl`
   (perception pairs from the walk), `graph.json`, and
