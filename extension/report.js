@@ -9,7 +9,7 @@ import { answersKey, download, filesKey, planKey, scanKey, update, write } from 
 const host = new URLSearchParams(location.search).get("app") || "";
 const $ = (id) => document.getElementById(id);
 const KEYS = [scanKey, filesKey, answersKey, planKey].map((key) => key(host));
-let scan, usage, answers, audit, plan, offer;
+let scan, usage, answers, audit, plan;
 let loads = 0;
 
 async function load() {
@@ -22,13 +22,12 @@ async function load() {
   usage = mergeUsage(files);
   answers = given;
   plan = draft;
-  offer ??= await fetch("offer.json").then((r) => r.json()).catch(() => null);
   draw();
 }
 
 function view(interactive) {
   const stale = plan && plan.input !== planInput({ audit, scan, usage });
-  return renderReport({ audit, scan, usage, plan: plan && { ...plan, stale }, offer, interactive });
+  return renderReport({ audit, scan, usage, plan: plan && { ...plan, stale }, interactive });
 }
 
 function draw() {

@@ -64,7 +64,7 @@ the verdict or adding the evidence; it is not a migration step.
   audit for a signed-in browser session.
 - **An optional review offer.** `offer.json` describes a paid human review. The
   status page shows it only on a finished pass and only when it has an https
-  link.
+  link. (Removed again after v0.13.0.)
 - **A new default output folder**: `~/Documents/saas-rebuild/teardowns/<app>/`.
 
 The migration enables no network calls.

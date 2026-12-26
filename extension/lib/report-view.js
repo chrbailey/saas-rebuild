@@ -106,7 +106,7 @@ function limits(audit, scan, usage) {
   return out;
 }
 
-export function renderReport({ audit, scan, usage = null, plan = null, offer = null, interactive = false }) {
+export function renderReport({ audit, scan, usage = null, plan = null, interactive = false }) {
   const { counts } = audit;
   const by = (bucket) => audit.rows.filter((r) => r.bucket === bucket);
   const tile = (kind, n, label, sub) => `<div class="tile ${kind}"><b>${n.toLocaleString("en-US")}</b>${label}<div class="sub">${sub}</div></div>`;
@@ -124,14 +124,13 @@ export function renderReport({ audit, scan, usage = null, plan = null, offer = n
   <div class="tiles">${tile("used", counts.used, "Used", "evidence of real use")}${tile("idle", counts.idle, "Idle", "no use seen, or quiet for a year")}${tile("unknown", counts.unknown, "Not yet known", "no proof either way")}${audit.launchpad ? "" : tile("jobs", audit.jobs.length, audit.jobs.length === 1 ? "Whole job" : "Whole jobs", "to replace end to end")}</div>
   ${save.length ? `<section><h2>Could stop paying for</h2><ul>${save.join("")}</ul><p class="sub">Check your contract for notice periods first.</p></section>` : ""}
   ${audit.jobs.length ? `<section><h2>What should replace it</h2><p class="sub">Each card is one whole job, start to finish. Only what is used, or what you say work needs, is replaced.</p>${audit.jobs.map(jobCard).join("")}</section>` : ""}
-  ${planCard(plan)}
+  ${audit.launchpad ? "" : planCard(plan)}
   ${by("used").length ? `<section><h2><span class="mark used">✓</span> Used</h2><p class="sub">Say whether work would stop without each one.${audit.launchpad ? "" : " That decides what the replacement must do."}</p>${table(by("used"), { question: "Would work stop?", interactive, often: true })}</section>` : ""}
   ${by("idle").length ? `<section><h2><span class="mark idle">–</span> Idle</h2><p class="sub">The scan saw no use at all, or nothing new for the 13 months before. Ask someone who would know, then answer here.</p>${table(by("idle"), { question: "Would work stop?", interactive })}</section>` : ""}
   ${by("unknown").length ? `<section><h2><span class="mark unknown">?</span> Not yet known</h2><p class="sub">These are not called unused. Counting real use for a few weeks settles most of them.</p>${table(by("unknown"), {})}</section>` : ""}
   ${by("not-in-plan").length ? `<section><h2>Not in your plan</h2><p>${esc(by("not-in-plan").map((r) => r.name).join(", "))}</p></section>` : ""}
   ${by("settings").length ? `<section><h2>Settings screens found</h2><p>${esc([...new Set(by("settings").map((r) => r.name))].join(", "))}</p>${audit.logs.length ? `<p class="sub">Logs that could show more: ${esc(audit.logs.join(", "))}.</p>` : ""}</section>` : ""}
   <section><h2>What this does not show</h2>${list(limits(audit, scan, usage))}</section>
-  ${offer?.url?.startsWith("https://") ? `<section class="offer"><p class="sub">${esc(offer.seller)}</p><h2>${esc(offer.name)}, ${esc(offer.price)}</h2><p>${esc(offer.promise)}</p>${offer.guarantee ? `<p class="sub">${esc(offer.guarantee)}</p>` : ""}<p><a class="button main" href="${esc(offer.url)}" target="_blank" rel="noopener">${esc(offer.button || "Book the review")}</a></p><p class="sub">Optional. This page is not sent anywhere unless you share it.</p></section>` : ""}
   <footer>Every result cites what was seen. Fixed rules decide the result, not a model.</footer>`;
 }
 

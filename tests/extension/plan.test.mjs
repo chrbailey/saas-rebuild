@@ -104,10 +104,13 @@ test("nothing is suggested in place of the apps on an SAP launchpad", () => {
     const read = scanOf([orders], { params });
     const result = buildAudit({ scan: read, answers: { [orders.key]: "stops" } });
     const file = makeBundle({ scan: read, usage: null, audit: result });
-    return { html: renderReport({ audit: result, scan: read, interactive: true }), csv: toCsv(result), file: JSON.stringify(file), used: result.counts.used };
+    // A plan can be left from before this was so.
+    const old = { at: NOW, input: "", stale: true, plan: { ...plan, summary: "Build a small app." } };
+    return { html: renderReport({ audit: result, scan: read, plan: old, interactive: true }), csv: toCsv(result), file: JSON.stringify(file), used: result.counts.used };
   };
   const other = look({});
   assert.match(other.html, /What should replace it.*One small app for manage Purchase Orders/s);
+  assert.match(other.html, /drafted by Claude.*Build a small app\./s);
   assert.match(other.csv + other.file, /Small app.*One small app/s);
   const sap = look({ [flp]: ["#app"] });
   assert.equal(sap.used, 1);
